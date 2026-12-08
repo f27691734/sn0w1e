@@ -57,3 +57,9 @@ ssh -L 18089:127.0.0.1:8089 用户名@内网服务器地址
 修改包目录的 `.env` 中的 `AUDIT_PORT` 可更换监听端口。已有数据库密码与初始化卷时的密码必须一致。停止服务后命名卷仍保存业务数据。
 
 如果架构检查失败，需要在与服务器同架构的打包机重新制作离线包。校验失败时重新传输原包并核对可信渠道提供的外部 SHA256。若 Docker 启动失败，查看上面的服务日志。本项目已在云端 Linux 环境验证，Docker 20.10.2 与 Ubuntu 18.04 的实际运行情况仍需在目标服务器验证。
+
+## 从 GitHub Release 获取离线包
+
+仓库的 Actions 工作流 `Build offline deployment release` 可以在 GitHub 的 Linux amd64 Runner 上构建镜像、生成并校验离线包，再将压缩包和外部 SHA256 文件发布到 Releases。修改打包脚本或工作流并推送到 main 时自动运行，也可以在 Actions 页面手动运行。
+
+在能访问 GitHub 的电脑上，从对应 Release 的 Assets 下载 `ai-security-audit-offline-linux-amd64.tar.gz` 和同名 `.sha256` 文件，再传入内网并按照本文的安装步骤操作。该工作流使用运行期间的 GitHub Token 上传附件。

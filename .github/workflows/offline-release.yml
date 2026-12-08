@@ -1,0 +1,56 @@
+name: Build offline deployment release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/offline-release.yml
+      - scripts/package-offline.sh
+      - scripts/start-offline.sh
+
+permissions:
+  contents: write
+
+concurrency:
+  group: offline-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build runtime images
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_password=$(openssl rand -hex 24)
+          echo "::add-mask::$audit_password"
+          export POSTGRES_PASSWORD="$audit_password"
+          docker compose -p sn0w1e build backend frontend
+          docker compose -p sn0w1e pull postgres redis
+          echo "POSTGRES_PASSWORD=$audit_password" >> "$GITHUB_ENV"
+
+      - name: Prepare and verify offline archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/package-offline.sh "$RUNNER_TEMP/ai-security-audit-offline"
+          cd "$RUNNER_TEMP/ai-security-audit-offline"
+          sha256sum -c SHA256SUMS
+          cd "$RUNNER_TEMP"
+          tar -czf ai-security-audit-offline-linux-amd64.tar.gz ai-security-audit-offline
+          sha256sum ai-security-audit-offline-linux-amd64.tar.gz > ai-security-audit-offline-linux-amd64.tar.gz.sha256
+
+      - name: Publish release attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_tag="phase1-offline-amd64-${GITHUB_SHA:0:12}"
+          gh release create "$release_tag"             --target "$GITHUB_SHA"             --title "Phase 1 Linux amd64 offline deployment"             --notes-file docs/offline-deployment.md             "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz"             "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz.sha256"
