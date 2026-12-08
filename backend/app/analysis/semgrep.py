@@ -77,6 +77,8 @@ def normalize_matches(payload: SemgrepOutput, rules: list[dict], workspace: Path
         lines = source_lines(relative)
         if match.start.line > match.end.line or match.end.line > len(lines):
             raise ScannerError("Semgrep 返回的行号不在源文件范围内。")
+        if match.start.line == match.end.line and match.end.col < match.start.col:
+            raise ScannerError("Semgrep 返回的列范围无效。")
         for position in (match.start, match.end):
             if position.col > len(lines[position.line - 1]) + 1:
                 raise ScannerError("Semgrep 返回的列号不在源文件范围内。")
@@ -96,7 +98,7 @@ def normalize_matches(payload: SemgrepOutput, rules: list[dict], workspace: Path
             confidence=rule.metadata.confidence, cwe=rule.metadata.cwe,
             title=rule.message, description=rule.metadata.description,
             recommendation=rule.metadata.recommendation, file_path=relative,
-            line=match.start.line, end_line=match.end.line, snippet=snippet.replace("\0", "\ufffd"),
+            line=match.start.line, end_line=match.end.line, column=match.start.col, end_column=match.end.col, snippet=snippet.replace("\0", "\ufffd"),
             fingerprint=fingerprint,
         ))
     result.findings = findings

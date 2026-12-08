@@ -13,7 +13,7 @@ class AstParser:
     def __init__(self):
         self.parsers: dict[str, Parser] = {}
 
-    def parse(self, language: str, content: bytes) -> dict:
+    def parse(self, language: str, content: bytes, consumer=None) -> dict:
         if language not in self.parsers:
             module = importlib.import_module(MODULES[language])
             self.parsers[language] = Parser(Language(module.language()))
@@ -25,6 +25,8 @@ class AstParser:
         except ValueError:
             return {"parse_status": "timeout", "reason": "AST 解析超过 2 秒限制。"}
 
+        if consumer is not None:
+            consumer(tree)
         cursor = tree.walk()
         count = errors = 0
         limited = False

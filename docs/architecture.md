@@ -16,7 +16,7 @@ Phase 1 采用模块化单体。API、扫描 Worker、Agent Worker 独立运行�
 
 任务状态为 `queued → running → completed/failed`。发布失败时记录失败并保留任务。Worker 使用数据库行锁协调重复投递，发现和完成状态同事务提交。ZIP 只在 Worker 中按成员读取，路径仅作为证据标识。API 和 Worker 不运行上传内容。开发版默认仅在宿主机环回地址发布前端端口。
 
-Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，CodeSymbol 和 CodeRelation 随上下文引擎加入，Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
+Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，Phase 3 已加入 CodeSymbol、CodeRelation 和 DataFlow，Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
 
 ## 后续数据实体
 
@@ -49,3 +49,11 @@ analysis.repository 负责语言与技术栈线索、文件摘要和安全写入
 静态规则按 standards 与 discovery 独立选择，AI 适配器在后续阶段接入。Phase 2 的证据为文件位置和源代码片段。
 
 [Phase 2 范围、限制与部署](phase2.md)
+
+## Phase 3 上下文引擎
+
+context.extraction 复用文件索引阶段的 AST，提取符号、引用与数据依赖中间表示。context.resolution 按语言、导入和作用域关联目标，保留动态与歧义状态。context.flow 使用有限轮次摘要传播生成 Source/Sink 依赖候选。context.persistence 将索引与扫描结果同事务提交。
+
+context.service 从图关系选择代码范围，并读取上传快照校验摘要。按函数、调用及父作用域选择上下文后，按字节范围去重、裁剪和计量。context.api 提供查询与检索接口，供页面及后续 Agent Tools 使用。
+
+[Phase 3 范围、API 和限制](phase3.md)

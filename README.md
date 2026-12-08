@@ -1,6 +1,10 @@
 # AI Security Audit Platform
 
-内部代码安全审计平台。Phase 2 支持 ZIP 上传、五语言 Tree-sitter 解析、Semgrep 本地规则扫描、文件索引、SSE 日志、代码证据、人工审核和 Dashboard。保留 Mock Scanner 用于演示回归。
+内部代码安全审计平台。Phase 3 支持 ZIP 上传、五语言静态扫描、符号与调用索引、Source/Sink 数据依赖候选、结构化上下文检索、人工审核和 Dashboard。保留 Mock Scanner 用于演示回归。
+
+## Phase 3 应用包更新
+
+已安装 Phase 2 时，安装小应用包即可接入上下文引擎。[Phase 3 功能和升级教程](docs/phase3.md)
 
 ## 从 Phase 1 升级到 Phase 2
 

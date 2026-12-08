@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import CodeFiles from '../components/CodeFiles.vue'
+import ContextExplorer from '../components/ContextExplorer.vue'
 import { errorMessage, formatTime, get, jobLabels, scannerLabels, type Job, type ScanEvent } from '../api'
 
 const id = String(useRoute().params.id)
@@ -67,6 +68,7 @@ onBeforeUnmount(() => {
       <el-alert v-if="scan.error" :title="scan.error" type="error" :closable="false" />
     </section>
     <CodeFiles v-if="scan.scanner === 'static'" :job-id="scan.id" :status="scan.status" />
+    <ContextExplorer v-if="scan.scanner === 'static'" :job-id="scan.id" :status="scan.context_status" :summary="scan.context_summary" />
     <section class="panel">
       <h2>扫描日志</h2>
       <el-alert v-if="streamError" class="error" title="实时日志暂时断开，正在重连。" type="warning" :closable="false" />

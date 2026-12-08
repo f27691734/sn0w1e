@@ -76,6 +76,8 @@ class ScanJob(Base):
     languages: Mapped[list[str]] = mapped_column(JSON, default=list)
     technologies: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     warnings: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    context_status: Mapped[str] = mapped_column(String(24), default="pending", server_default="not_indexed")
+    context_summary: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -96,6 +98,8 @@ class Finding(Base):
     cwe: Mapped[str | None] = mapped_column(String(32))
     fingerprint: Mapped[str | None] = mapped_column(String(64))
     end_line: Mapped[int | None]
+    column: Mapped[int | None]
+    end_column: Mapped[int | None]
     severity: Mapped[Severity] = mapped_column(
         Enum(Severity, native_enum=False, create_constraint=True), index=True
     )
@@ -171,3 +175,67 @@ class SecurityRule(Base):
     cwe: Mapped[str] = mapped_column(String(32))
     description: Mapped[str] = mapped_column(Text)
     recommendation: Mapped[str] = mapped_column(Text)
+
+
+class CodeSymbol(Base):
+    __tablename__ = "code_symbols"
+    __table_args__ = (
+        UniqueConstraint("file_id", "start_byte", "kind", name="uq_code_symbol_location"),
+        CheckConstraint("start_byte >= 0 AND end_byte >= start_byte AND line >= 1 AND end_line >= line", name="code_symbol_range"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    snapshot_id: Mapped[str] = mapped_column(ForeignKey("repository_snapshots.id"), index=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("code_files.id"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("code_symbols.id", name="fk_code_symbol_parent"), index=True)
+    name: Mapped[str] = mapped_column(String(256), index=True)
+    qualified_name: Mapped[str] = mapped_column(String(2048))
+    module: Mapped[str] = mapped_column(String(512))
+    language: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(24), index=True)
+    signature: Mapped[str] = mapped_column(String(1000))
+    column: Mapped[int]
+    end_column: Mapped[int]
+    line: Mapped[int]
+    end_line: Mapped[int]
+    start_byte: Mapped[int]
+    end_byte: Mapped[int]
+    parameters: Mapped[list[str]] = mapped_column(JSON)
+    parameter_types: Mapped[dict[str, str]] = mapped_column(JSON)
+    is_definition: Mapped[bool]
+    is_static: Mapped[bool]
+
+
+class CodeRelation(Base):
+    __tablename__ = "code_relations"
+    __table_args__ = (
+        CheckConstraint("start_byte >= 0 AND end_byte >= start_byte AND line >= 1", name="code_relation_range"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    snapshot_id: Mapped[str] = mapped_column(ForeignKey("repository_snapshots.id"), index=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("code_files.id"), index=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("code_symbols.id", name="fk_code_relation_source"), index=True)
+    target_id: Mapped[str | None] = mapped_column(ForeignKey("code_symbols.id", name="fk_code_relation_target"), index=True)
+    target_name: Mapped[str] = mapped_column(String(512))
+    kind: Mapped[str] = mapped_column(String(24), index=True)
+    resolution: Mapped[str] = mapped_column(String(32), index=True)
+    candidates: Mapped[list[str]] = mapped_column(JSON)
+    security_role: Mapped[str | None] = mapped_column(String(24), index=True)
+    security_category: Mapped[str | None] = mapped_column(String(32))
+    line: Mapped[int]
+    column: Mapped[int]
+    end_line: Mapped[int]
+    start_byte: Mapped[int]
+    end_byte: Mapped[int]
+
+
+class DataFlow(Base):
+    __tablename__ = "data_flows"
+    __table_args__ = (UniqueConstraint("snapshot_id", "fingerprint", name="uq_data_flow_fingerprint"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    snapshot_id: Mapped[str] = mapped_column(ForeignKey("repository_snapshots.id"), index=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("code_relations.id", name="fk_data_flow_source"), index=True)
+    sink_id: Mapped[str] = mapped_column(ForeignKey("code_relations.id", name="fk_data_flow_sink"), index=True)
+    symbol_id: Mapped[str] = mapped_column(ForeignKey("code_symbols.id"), index=True)
+    category: Mapped[str] = mapped_column(String(32))
+    path: Mapped[list[str]] = mapped_column(JSON)
+    fingerprint: Mapped[str] = mapped_column(String(64))

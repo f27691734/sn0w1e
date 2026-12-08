@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from ..context.index import ContextBuilder
 from .repository import index_repository
 from .schemas import StaticResult
 from .semgrep import ScannerError, run_semgrep
@@ -15,7 +16,10 @@ class StaticScanner:
             state = root / "scanner"
             workspace.mkdir()
             state.mkdir()
-            result = index_repository(path, workspace)
+            context_builder = ContextBuilder()
+            result = index_repository(path, workspace, context_builder)
+            result.context = context_builder.finish()
+            result.warnings.extend(result.context.warnings)
             try:
                 run_semgrep(workspace, state, result, standards=standards, discovery=discovery)
             except subprocess.TimeoutExpired as exc:

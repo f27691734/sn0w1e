@@ -40,7 +40,7 @@ def create_scan(
         )
         session.add(snapshot)
         session.flush()
-        job = ScanJob(snapshot_id=snapshot.id, standards=request.standards, discovery=request.discovery, scanner=request.scanner)
+        job = ScanJob(snapshot_id=snapshot.id, standards=request.standards, discovery=request.discovery, scanner=request.scanner, context_status="pending" if request.scanner == "static" else "unavailable")
         session.add(job)
         session.flush()
         log(session, job.id, "queued", "已接收 ZIP，等待扫描。")

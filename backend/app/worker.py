@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from .analysis.engine import StaticScanner
 from .analysis.rules import rule_records
 from .analysis.semgrep import ScannerError
+from .context.persistence import save_context
 from .db import SessionLocal
 from .models import CodeFile, Finding, FindingEvidence, JobStatus, RepositorySnapshot, ScanJob, ScannerKind, SecurityRule, utcnow
 from .scanner import ArchiveError, MockScanner
@@ -54,7 +55,13 @@ def save_static_result(session, job: ScanJob, result) -> int:
         for record in records for key, value in record.items()
     ):
         raise ScannerError("安全规则目录未迁移到当前版本，请运行数据库升级。")
-    session.add_all([CodeFile(snapshot_id=job.snapshot_id, **asdict(item)) for item in result.files])
+    files = [CodeFile(snapshot_id=job.snapshot_id, **asdict(item)) for item in result.files]
+    session.add_all(files)
+    session.flush()
+    if result.context is not None:
+        save_context(session, job, files, result.context)
+        log(session, job.id, "context_indexed",
+            f"已建立 {len(result.context.symbols)} 个符号、{len(result.context.relations)} 条关系和 {len(result.context.flows)} 条数据流候选。")
     evidence = []
     for candidate in result.findings:
         attributes = candidate.model_dump(exclude={"snippet"})
@@ -79,6 +86,8 @@ def save_static_result(session, job: ScanJob, result) -> int:
 
 
 def save_mock_result(session, job: ScanJob, result) -> int:
+    job.context_status = "unavailable"
+    job.context_summary = {}
     evidence = []
     for candidate in result.candidates:
         finding = Finding(
@@ -147,6 +156,8 @@ def record_failure(job_id: str, message: str, session_factory=SessionLocal) -> N
         job = locked_job(session, job_id)
         if job is not None and job.status not in TERMINAL:
             fail(job, message)
+            if job.scanner == ScannerKind.static:
+                job.context_status = "failed"
             log(session, job_id, "failed", message)
 
 

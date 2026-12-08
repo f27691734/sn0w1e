@@ -13,6 +13,8 @@ export interface Job {
   languages: string[]
   technologies: string[]
   warnings: string[]
+  context_status: string
+  context_summary: Record<string, number | string>
   standards: boolean
   discovery: boolean
   error: string | null
@@ -29,6 +31,8 @@ export interface Finding {
   rule_id: string | null
   cwe: string | null
   end_line: number | null
+  column: number | null
+  end_column: number | null
   severity: Severity
   confidence: number
   status: ReviewStatus

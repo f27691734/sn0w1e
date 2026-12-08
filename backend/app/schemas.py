@@ -34,6 +34,8 @@ class JobView(Record):
     languages: list[str]
     technologies: list[str]
     warnings: list[str]
+    context_status: str
+    context_summary: dict
     error: str | None
     created_at: datetime
     finished_at: datetime | None
@@ -52,6 +54,8 @@ class FindingView(Record):
     rule_id: str | None
     cwe: str | None
     end_line: int | None
+    column: int | None
+    end_column: int | None
     severity: Severity
     confidence: float
     status: ReviewStatus

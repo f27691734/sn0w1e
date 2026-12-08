@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import ContextExplorer from '../components/ContextExplorer.vue'
 import { useRoute } from 'vue-router'
-import { errorMessage, formatTime, get, post, reviewLabels, severityLabels, type FindingDetail, type ReviewStatus } from '../api'
+import { errorMessage, formatTime, get, post, reviewLabels, severityLabels, type FindingDetail, type ReviewStatus, type Job } from '../api'
 
 const id = String(useRoute().params.id)
 const finding = ref<FindingDetail>()
+const scan = ref<Job>()
 const note = ref('')
 const error = ref('')
 const busy = ref(false)
 
 async function load() {
   finding.value = await get<FindingDetail>('/findings/' + id)
+  scan.value = await get<Job>('/scans/' + finding.value.job_id)
 }
 
 async function review(status: ReviewStatus) {
@@ -67,6 +70,7 @@ onMounted(async () => {
         <pre class="code">{{ item.snippet }}</pre>
       </div>
     </section>
+    <ContextExplorer v-if="scan && finding.engine !== 'mock'" :job-id="scan.id" :status="scan.context_status" :finding-id="finding.id" />
     <section class="panel">
       <h2>人工审核</h2>
       <el-form label-position="top" @submit.prevent>

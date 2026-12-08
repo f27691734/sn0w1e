@@ -20,6 +20,8 @@ class NormalizedFinding(BaseModel):
     file_path: str
     line: int = Field(ge=1)
     end_line: int = Field(ge=1)
+    column: int = Field(ge=1)
+    end_column: int = Field(ge=1)
     snippet: str
     fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -47,3 +49,4 @@ class StaticResult:
     warnings: list[str] = field(default_factory=list)
     semgrep_seconds: float = 0
     semgrep_executed: bool = False
+    context: object | None = None

@@ -15,7 +15,7 @@ TECHNOLOGIES = {
 }
 
 
-def index_repository(archive_path: Path, workspace: Path) -> StaticResult:
+def index_repository(archive_path: Path, workspace: Path, context_builder=None) -> StaticResult:
     parser = AstParser()
     files: list[IndexedFile] = []
     technologies: set[str] = set()
@@ -75,14 +75,20 @@ def index_repository(archive_path: Path, workspace: Path) -> StaticResult:
                         if b"\0" in content:
                             item.parse_status, item.reason = "binary", "内容包含 NUL 字节。"
                         else:
-                            for key, value in parser.parse(language, content).items():
+                            consumer = None
+                            if context_builder is not None:
+                                consumer = lambda tree: context_builder.add_file(member.filename, language, content, tree)
+                            for key, value in parser.parse(language, content, consumer).items():
                                 setattr(item, key, value)
                             destination = workspace.joinpath(*path.parts)
                             destination.parent.mkdir(parents=True, exist_ok=True)
                             destination.write_bytes(content)
                     files.append(item)
                     if manifest:
-                        text = manifest.decode("utf-8", errors="replace").lower()
+                        manifest_text = manifest.decode("utf-8", errors="replace")
+                        if context_builder is not None:
+                            context_builder.add_manifest(member.filename, manifest_text)
+                        text = manifest_text.lower()
                         for technology, markers in TECHNOLOGIES.items():
                             if any(marker in text for marker in markers):
                                 technologies.add(technology)
