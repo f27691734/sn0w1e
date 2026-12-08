@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Run from the extracted bundle on the target Linux server.
+set -euo pipefail
+bundle_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+cd "$bundle_dir"
+sha256sum -c SHA256SUMS
+
+expected_arch=$(cat architecture.txt)
+case "$(uname -m)" in
+  x86_64) actual_arch=amd64 ;;
+  aarch64|arm64) actual_arch=arm64 ;;
+  *) echo "Unsupported server architecture." >&2; exit 1 ;;
+esac
+if [[ "$expected_arch" != "$actual_arch" ]]; then
+  echo "Bundle architecture $expected_arch differs from server architecture $actual_arch." >&2
+  exit 1
+fi
+
+# Run the bundled Compose binary directly, also supporting Docker installations
+# where CLI plugin discovery is unavailable.
+chmod 0755 docker-compose
+./docker-compose version
+docker info --format '{{.ServerVersion}}'
+if [[ ! -e .env ]]; then
+  (
+    umask 077
+    set -C
+    password=$(od -An -N24 -tx1 /dev/urandom | tr -d '[:space:]')
+    printf 'POSTGRES_PASSWORD=%s\nAUDIT_PORT=8089\n' "$password" > .env
+  )
+fi
+
+compose_project=${AUDIT_COMPOSE_PROJECT:-sn0w1e}
+compose=(./docker-compose --env-file .env -p "$compose_project" -f compose.yaml)
+"${compose[@]}" config --quiet
+gzip -dc images.tar.gz | docker load
+"${compose[@]}" up --no-build --pull never -d --wait --wait-timeout 180
+"${compose[@]}" ps
+echo "Open the Docker host's loopback address at the AUDIT_PORT configured in .env (default 8089)."
