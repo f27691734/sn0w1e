@@ -11,3 +11,9 @@ dist/
 *.egg-info/
 local-uploads/
 local-reports/
+verification/config.json
+verification-secrets.env
+compose.verification-runtime.yaml
+compose.verification-lab.yaml
+verification/compose.demo.yaml
+verification-operator-token.txt

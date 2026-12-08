@@ -1,6 +1,10 @@
 # AI Security Audit Platform
 
-内部代码安全审计平台。Phase 5 支持五语言静态扫描、仓库上下文引擎、OpenAI 兼容 AI 调查、人工审核、Dashboard，以及 HTML/PDF/JSON/SARIF 报告。保留 Mock Scanner 与 Mock LLM。
+内部代码安全审计平台。Phase 6 支持五语言静态扫描、结构化上下文、OpenAI 兼容 AI 调查、人工审核、四格式报告，以及可选授权隔离 Harness 验证。保留 Mock 与协议演示模式。
+
+## Phase 6 可选隔离验证
+
+默认关闭，复用 Phase 5 镜像，安装小应用包即可升级。真实回归需要登记授权环境和预置用例，使用独立提交令牌及签名证据，不开放任意 Shell 或公网目标。[Phase 6 更新、授权登记与 Harness 协议](docs/phase6.md)
 
 ## Phase 5 报告与质量验证
 

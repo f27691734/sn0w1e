@@ -94,6 +94,20 @@ def lines(document):
             for evidence in item["evidence"]:
                 yield "p", f"{evidence['role']} · {evidence['file_path']}:{evidence['line']} · SHA256 {evidence['sha256']}"
                 yield "code", evidence["snippet"]
+    if document.verifications:
+        yield "h2", "隔离环境受控回归"
+        yield "warning", "运行观测来自已登记 Harness 的签名回执，仍需人工复核；演示模式不证明真实漏洞复现。"
+        for run in document.verifications:
+            yield "h3", run["environment_name"] + " · " + ("协议演示" if run["mode"] == "fixture" else "隔离回归")
+            yield "p", f"验证 {run['id']} · 用例 {run['case_id']} · {run['status']} · " + {
+                "reproduced": "本用例复现", "not_reproduced": "本用例未复现", "inconclusive": "证据待核实",
+            }.get(run["outcome"], "尚无结论")
+            yield "p", "授权 " + run["authorization_reference"] + " · " + run["authorization_note"]
+            yield "p", "完成于 " + timestamp(run["finished_at"])
+            yield "p", run["summary"] or run["error"] or "—"
+            for item in run["evidence"]:
+                yield "p", f"{item['file_path']}:{item['line']} · {item['role']} · 轨迹 {item['trace_id']} / {item['sequence']} · observed={item['observed']}"
+                yield "code", item["snippet"]
     yield "h2", "文件索引"
     for item in document.files:
         yield "p", f"{item['file_path']} · {item['language'] or '—'} · {item['parse_status']} · SHA256 {item['sha256']}"

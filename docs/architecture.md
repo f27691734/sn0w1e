@@ -28,7 +28,7 @@ Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingRevi
 | SecurityRule | 记录规则标识、版本、适用语言、规则类别和默认严重程度 |
 | Report | 属于 ScanJob，记录格式、生成状态、生成时间和存储引用 |
 
-Verification Engine 的扩展边界在扫描和审核流程之外。后续适配器接收已确认发现的引用、经授权的隔离环境引用及范围约束，并返回结构化状态、证据引用和审计事件。Phase 1 无验证任务、端点或权限。
+Verification Engine 的扩展边界在扫描和审核流程之外。后续适配器接收已确认发现的引用、经授权的隔离环境引用及范围约束，并返回结构化状态、证据引用和审计事件。Phase 6 增加授权提交、预置 Harness 用例调度与签名运行观测，默认关闭。
 
 ## Phase 2 代码分析模块
 
@@ -76,3 +76,11 @@ flowchart LR
 reports.snapshot 在 PostgreSQL REPEATABLE READ 下读取扫描、发现、审核与 AI 结果。reports.render 和 reports.sarif 使用同一快照生成产物，reports.storage 完成目录级发布与下载校验。Scanner Worker 消费 reports 队列并拥有报告卷写权限，API 只读报告卷。Report 独立记录状态、筛选、快照摘要、产物摘要与质量指标。原始仓库只作为数据读取，报告不调用 LLM。
 
 质量样本与回归脚本位于 quality 和 scripts，包含五语言规则正负例、跨文件依赖正例和覆盖赋值负例。企业误报率需要真实标注样本，人工已审核误报占比与合成样本指标分开呈现。[报告与质量验证说明](phase5.md)。
+
+## Phase 6 隔离 Harness 验证
+
+verification.config 读取管理员只读登记，按仓库 SHA256、用例、授权编号和有效期限定范围。verification.api 使用独立提交令牌和人工确认记录创建 VerificationRun；VerificationEvent 与 AuditLog 记录调度、拒收和终态。verification.worker 通过专用 verification 队列执行，并在前后重复检查授权、审核与取消状态。
+
+SignedHarnessAdapter 仅请求登记的 RFC1918 IPv4 固定接口，使用双向 HMAC、nonce、时效和请求摘要验证回执。evidence 模块把运行事件绑定到程序索引的 Source/Sink 或固定断言，不接受服务端编造路径和行号。运行结论、模型判断和人工审核分别保存。取消中的环境执行槽在 Worker 应答前保留，防止在途请求重叠。
+
+可选 verification-worker 复用当前运行镜像，使用只读应用、仓库和登记目录，无 Shell 工具、无 Docker Socket，凭据与 LLM Worker 分离。报告 snapshot 1.1 增加验证记录，旧报告文件保持不变。真实项目执行发生在用户自行维护的授权 Harness，附带 fixture 服务仅做内存字符串协议演示。[配置与协议](phase6.md)。

@@ -43,7 +43,7 @@ class ReportView(BaseModel):
 
 
 class ReportSnapshot(BaseModel):
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.0", "1.1"] = "1.1"
     report_id: str
     generated_at: str
     location_column_encoding: Literal["utf8_byte_one_based"] = "utf8_byte_one_based"
@@ -57,3 +57,4 @@ class ReportSnapshot(BaseModel):
     files: list[dict]
     flows: list[dict]
     agent_runs: list[dict]
+    verifications: list[dict] = Field(default_factory=list)

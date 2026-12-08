@@ -41,7 +41,9 @@ def render_sarif(document):
             "properties": {"finding_id": finding["id"], "severity": finding["severity"], "confidence": finding["confidence"],
                 "review_status": finding["status"], "engine": finding["engine"], "finding_type": finding["finding_type"],
                 "cwe": finding["cwe"], "byteColumn": finding["column"], "byteEndColumn": finding["end_column"],
-                "recommendation": finding["recommendation"]}}
+                "recommendation": finding["recommendation"], "verifications": [
+                    {key: run[key] for key in ["id", "case_id", "mode", "status", "outcome", "response_sha256", "finished_at"]}
+                    for run in document.verifications if run["finding_id"] == finding["id"]]}}
         if finding["status"] == "false_positive":
             item["suppressions"] = [{"kind": "external", "status": "accepted", "justification":
                 finding["reviews"][0]["note"] if finding["reviews"] and finding["reviews"][0]["note"] else "人工标记为误报"}]
@@ -57,7 +59,7 @@ def render_sarif(document):
                  "executionOrder": number} for number, step in enumerate(flow["path"]) ]}]} for flow in flows]
         results.append(item)
     return {"$schema": SARIF_SCHEMA, "version": "2.1.0", "runs": [{
-        "tool": {"driver": {"name": "AI Security Audit Platform", "semanticVersion": "0.5.0", "rules": [rules[key] for key in keys]}},
+        "tool": {"driver": {"name": "AI Security Audit Platform", "semanticVersion": "0.6.0", "rules": [rules[key] for key in keys]}},
         "automationDetails": {"id": "report/" + document.report_id}, "columnKind": "unicodeCodePoints",
         "invocations": [{"executionSuccessful": True}], "results": results,
         "properties": {"report_id": document.report_id, "repository_sha256": document.repository["sha256"],

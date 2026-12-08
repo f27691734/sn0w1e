@@ -1,0 +1,32 @@
+# Explicit opt-in only. Do not load this file for a real instrumented environment.
+services:
+  verification-demo:
+    image: ai-security-audit-backend:verification-runtime-not-configured
+    pull_policy: never
+    profiles: [verification-demo]
+    init: true
+    command: ["python", "-m", "app.verification.demo"]
+    environment:
+      AUDIT_DEMO_REPOSITORY_SHA256: ${AUDIT_DEMO_REPOSITORY_SHA256:?Set the approved demo snapshot SHA256}
+    env_file:
+      - ./verification-secrets.env
+    volumes:
+      - ./application/backend:/app:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 32
+    networks:
+      verification-lab:
+        ipv4_address: 172.30.60.10
+  verification-worker:
+    networks: !override
+      - data
+      - verification-lab
+networks:
+  verification-lab:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.60.0/24

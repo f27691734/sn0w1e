@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..agent.service import expire_stale as expire_agent
 from ..db import get_session
-from ..models import AgentRun, Project, Report, RepositorySnapshot, ScanJob, utcnow
+from ..models import AgentRun, Project, Report, RepositorySnapshot, ScanJob, VerificationRun, utcnow
 from ..schemas import Envelope
 from ..scans import log
 from .schemas import ReportFormat, ReportRequest, ReportView
@@ -56,6 +56,10 @@ def create(job_id: UUID, request: ReportRequest, session: Db) -> Envelope[Report
     expire_agent(session, job.id)
     if session.scalar(select(AgentRun.id).where(AgentRun.active_key == job.id)):
         raise HTTPException(409, "Wait until the active AI audit has finished before generating a report.")
+    from ..verification.service import expire as expire_verifications
+    expire_verifications(session, job.id)
+    if session.scalar(select(VerificationRun.id).where(VerificationRun.job_id == job.id, VerificationRun.active_environment_key.is_not(None))):
+        raise HTTPException(409, "请等待当前隔离验证结束或释放执行槽后再生成报告。")
     expire_reports(session, job.id)
     if session.scalar(select(Report.id).where(Report.active_key == job.id)):
         raise HTTPException(409, "A report is already queued or running for this scan.")

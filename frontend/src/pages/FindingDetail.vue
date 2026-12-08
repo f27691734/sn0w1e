@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import ContextExplorer from '../components/ContextExplorer.vue'
 import AgentAudits from '../components/AgentAudits.vue'
+import VerificationPanel from '../components/VerificationPanel.vue'
 import { useRoute } from 'vue-router'
 import { errorMessage, formatTime, get, post, reviewLabels, severityLabels, type FindingDetail, type ReviewStatus, type Job } from '../api'
 
@@ -73,6 +74,7 @@ onMounted(async () => {
     </section>
     <ContextExplorer v-if="scan && finding.engine !== 'mock'" :job-id="scan.id" :status="scan.context_status" :finding-id="finding.id" />
     <AgentAudits v-if="finding.engine !== 'mock'" :job-id="finding.job_id" :ready="true" :finding-id="finding.id" />
+    <VerificationPanel v-if="finding.engine !== 'mock'" :finding-id="finding.id" :review-status="finding.status" />
     <section class="panel">
       <h2>人工审核</h2>
       <el-form label-position="top" @submit.prevent>

@@ -17,6 +17,8 @@ bash update-release/application-update/install.sh "$PWD"
 
 应用包需要配套的运行依赖。Phase 5 首次升级请使用 [运行升级包](phase5.md)，其中包含 PDF 生成依赖、字体、LangGraph、Semgrep、Tree-sitter 和匹配的应用包。安装器需要 Docker、包内 Compose、Bash 和 Linux 常用的 flock 等工具。前端默认通过 0.0.0.0:8089 提供访问，可在部署目录 .env 设置 AUDIT_BIND_ADDRESS 和 AUDIT_PORT。已有 compose.expose.yaml 的端口配置具有更高优先级。
 
+Phase 6 复用 Phase 5 运行依赖，直接使用应用包升级。可选验证 Worker 默认不启用，登记与运行方式见 [Phase 6](phase6.md)；应用包中附带同一说明 PHASE6.md。
+
 ## 后续应用更新
 
 重复下载、校验、解压、执行安装脚本这四个步骤。前端页面、后端业务逻辑和数据库迁移均放入应用包。安装器只从应用包清单中复制文件，旧版本已删除的代码文件会随整个应用目录替换而移除。
@@ -27,7 +29,7 @@ bash update-release/application-update/install.sh "$PWD"
 
 ## 日常管理
 
-切换到应用包模式后，使用应用包安装器进行更新。在离线部署目录使用以下命令管理服务。安装器会生成 manage.sh，自动加载 runtime、application 和 expose 配置。原 start.sh 用于首次导入镜像，日常使用：
+切换到应用包模式后，使用应用包安装器进行更新。在离线部署目录使用以下命令管理服务。安装器会生成 manage.sh，自动加载 runtime、application、可选验证配置和 expose 配置。原 start.sh 用于首次导入镜像，日常使用：
 
 ```bash
 ./manage.sh ps

@@ -5,7 +5,8 @@ from sqlalchemy import or_, select
 from ..agent.schemas import AssessmentView, RunView
 from ..context.service import list_flows
 from ..models import (AgentAssessment, AgentRun, CodeFile, Finding, FindingEvidence, FindingReview,
-                      Project, RepositorySnapshot, ScanJob, utcnow)
+                      Project, RepositorySnapshot, ScanJob, VerificationRun, utcnow)
+from ..verification.schemas import VerificationView
 from ..schemas import CodeFileView, FindingView, ReviewView
 from ..scans import job_row
 from .schemas import ReportRequest, ReportSnapshot
@@ -67,6 +68,11 @@ def build_snapshot(session, report):
     run_data = {item.id: {**RunView.model_validate(item).model_dump(mode="json"), "assessments": []} for item in runs}
     for item in assessments:
         run_data[item.run_id]["assessments"].append(AssessmentView.model_validate(item).model_dump(mode="json"))
+    verifications = session.scalars(select(VerificationRun).where(VerificationRun.finding_id.in_(identifiers)).order_by(
+        VerificationRun.created_at.desc(), VerificationRun.id).limit(201)).all()
+    if len(verifications) > 200:
+        warnings.append("隔离验证记录超过 200 条，报告仅保留最新的 200 条。")
+    verifications = verifications[:200]
     statuses = Counter(item.status.value for item in rows)
     reviewed = statuses["confirmed"] + statuses["false_positive"]
     calls = int(job.context_summary.get("calls", 0))
@@ -81,6 +87,8 @@ def build_snapshot(session, report):
         "resolved_call_ratio": job.context_summary.get("resolved_calls", 0) / calls if calls else None,
         "ai_assessments": len(assessments), "ai_evidence_complete": complete,
         "ai_evidence_complete_ratio": complete / len(assessments) if assessments else None,
+        "verifications": len(verifications),
+        "instrumented_reproductions": sum(item.mode == "instrumented" and item.outcome == "reproduced" for item in verifications),
     }
     warnings.append("已审核误报占比仅反映本报告选择范围内的人工标签，不能视为全仓库误报率或漏洞检出率。")
     if flows:
@@ -92,6 +100,7 @@ def build_snapshot(session, report):
         selection=options.model_dump(mode="json"), metrics=metrics, warnings=list(dict.fromkeys(warnings)),
         findings=list(findings.values()), files=[CodeFileView.model_validate(item).model_dump(mode="json") for item in files],
         flows=[item.model_dump(mode="json") for item in flows[:MAX_FLOWS]], agent_runs=list(run_data.values()),
+        verifications=[VerificationView.model_validate(item).model_dump(mode="json") for item in verifications],
     )
     encoded = document.model_dump_json(indent=2).encode("utf-8")
     if len(encoded) > MAX_SNAPSHOT_BYTES:

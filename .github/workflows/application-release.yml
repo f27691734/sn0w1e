@@ -11,7 +11,10 @@ on:
       - scripts/package-application.sh
       - scripts/install-application.sh
       - scripts/manage-deployment.sh
+      - scripts/verification-runtime.py
+      - verification/**
       - docs/application-updates.md
+      - docs/phase6.md
       - .github/workflows/application-release.yml
 
 permissions:

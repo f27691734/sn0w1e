@@ -303,3 +303,44 @@ class Report(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VerificationRun(Base):
+    __tablename__ = "verification_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("scan_jobs.id"), index=True)
+    review_id: Mapped[str] = mapped_column(ForeignKey("finding_reviews.id"))
+    active_finding_key: Mapped[str | None] = mapped_column(String(36), unique=True)
+    active_environment_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    environment_id: Mapped[str] = mapped_column(String(64))
+    environment_name: Mapped[str] = mapped_column(String(120))
+    case_id: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    authorization_reference: Mapped[str] = mapped_column(String(200))
+    authorization_note: Mapped[str] = mapped_column(String(1000))
+    configuration_sha256: Mapped[str] = mapped_column(String(64))
+    repository_sha256: Mapped[str] = mapped_column(String(64))
+    request_sha256: Mapped[str | None] = mapped_column(String(64))
+    response_sha256: Mapped[str | None] = mapped_column(String(64))
+    evidence: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    summary: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def lease_active(self):
+        return self.active_environment_key is not None
+
+
+class VerificationEvent(Base):
+    __tablename__ = "verification_events"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("verification_runs.id"), index=True)
+    event: Mapped[str] = mapped_column(String(48))
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

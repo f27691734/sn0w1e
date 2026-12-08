@@ -16,19 +16,46 @@ flock -n 9 || { echo "Another application update is running." >&2; exit 1; }
 runtime_config=${AUDIT_RUNTIME_CONFIG:-$site_dir/compose.runtime.yaml}
 compose_project=${AUDIT_COMPOSE_PROJECT:-sn0w1e}
 configure_compose() {
+  application_config=${1:-$site_dir/compose.application.yaml}
   compose=("$site_dir/docker-compose" --env-file "$site_dir/.env" -p "$compose_project" -f "$site_dir/compose.yaml")
   if [[ -f "$runtime_config" ]]; then
     compose+=(-f "$runtime_config")
   fi
-  if [[ -f "$site_dir/compose.application.yaml" ]]; then
-    compose+=(-f "$site_dir/compose.application.yaml")
+  if [[ -f "$application_config" ]]; then
+    compose+=(-f "$application_config")
+  fi
+  if [[ -f "$site_dir/compose.verification-lab.yaml" ]]; then
+    compose+=(-f "$site_dir/compose.verification-lab.yaml")
+  fi
+  if [[ -f "$site_dir/compose.verification-runtime.yaml" ]]; then
+    compose+=(-f "$site_dir/compose.verification-runtime.yaml")
   fi
   if [[ -f "$site_dir/compose.expose.yaml" ]]; then
     compose+=(-f "$site_dir/compose.expose.yaml")
   fi
 }
-configure_compose
-"${compose[@]}" -f "$release_dir/compose.application.yaml" config --quiet
+configure_compose "$release_dir/compose.application.yaml"
+mkdir -p "$site_dir/verification"
+chmod 0755 "$site_dir/verification"
+for template in config.example.json secrets.example.env compose.demo.example.yaml; do
+  if [[ -f "$release_dir/verification/$template" && ! -f "$site_dir/verification/$template" ]]; then
+    cp "$release_dir/verification/$template" "$site_dir/verification/$template"
+    chmod 0644 "$site_dir/verification/$template"
+  fi
+done
+if [[ ! -f "$site_dir/verification/config.json" && -f "$release_dir/verification/config.example.json" ]]; then
+  cp "$release_dir/verification/config.example.json" "$site_dir/verification/config.json"
+  chmod 0644 "$site_dir/verification/config.json"
+fi
+if [[ ! -f "$site_dir/verification-secrets.env" && -f "$release_dir/verification/secrets.example.env" ]]; then
+  cp "$release_dir/verification/secrets.example.env" "$site_dir/verification-secrets.env"
+  chmod 0600 "$site_dir/verification-secrets.env"
+fi
+"${compose[@]}" config --quiet
+verification_container=$("${compose[@]}" --profile verification ps -aq verification-worker 2>/dev/null || true)
+verification_running=$("${compose[@]}" --profile verification ps --status running -q verification-worker 2>/dev/null || true)
+demo_container=$("${compose[@]}" --profile verification-demo ps -aq verification-demo 2>/dev/null || true)
+demo_running=$("${compose[@]}" --profile verification-demo ps --status running -q verification-demo 2>/dev/null || true)
 backend_container=$("${compose[@]}" ps -aq backend)
 [[ -n "$backend_container" ]] || { echo "Start the existing offline deployment first." >&2; exit 1; }
 bootstrap_image=$(docker inspect --format '{{.Image}}' "$backend_container")
@@ -87,10 +114,20 @@ for required in ("backend/app/main.py", "backend/alembic.ini", "frontend/index.h
         raise SystemExit(f"Application package is missing {required}.")
 PY
 
+# Generate and validate the optional worker configuration before stopping any service.
+"${compose[@]}" config --no-interpolate --format json | docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges:true \
+  --user "$(id -u):$(id -g)" --mount "type=bind,src=$release_dir,dst=/release,readonly" \
+  --mount "type=bind,src=$stage_dir,dst=/stage" -e "AUDIT_MATCHED_RUNTIME_IMAGE=$backend_image" \
+  -i "$backend_image" python /release/runtime-config.py /stage/compose.verification-runtime.yaml
+"${compose[@]}" -f "$stage_dir/compose.verification-runtime.yaml" config --quiet
+
 backup_dir="$site_dir/.application-backups/$(date -u +%Y%m%dT%H%M%S)-$$"
 mkdir -p "$backup_dir"
 echo "Application backup directory: $backup_dir"
-"${compose[@]}" stop -t 100 frontend scanner-worker agent-worker backend
+stop_services=(frontend scanner-worker agent-worker backend)
+if [[ -n "$verification_container" ]]; then stop_services+=(verification-worker); fi
+if [[ -n "$demo_container" ]]; then stop_services+=(verification-demo); fi
+"${compose[@]}" --profile verification --profile verification-demo stop -t 100 "${stop_services[@]}"
 if [[ -e "$site_dir/application" ]]; then
   mv "$site_dir/application" "$backup_dir/application"
 fi
@@ -100,6 +137,9 @@ fi
 if [[ -f "$site_dir/compose.runtime.yaml" ]]; then
   cp "$site_dir/compose.runtime.yaml" "$backup_dir/compose.runtime.yaml"
 fi
+if [[ -f "$site_dir/compose.verification-runtime.yaml" ]]; then
+  cp "$site_dir/compose.verification-runtime.yaml" "$backup_dir/compose.verification-runtime.yaml"
+fi
 if [[ -f "$runtime_config" && "$runtime_config" != "$site_dir/compose.runtime.yaml" ]]; then
   cp "$runtime_config" "$site_dir/compose.runtime.yaml"
 fi
@@ -108,10 +148,18 @@ mv "$stage_dir/application" "$site_dir/application"
 cp "$release_dir/compose.application.yaml" "$site_dir/compose.application.yaml"
 cp "$release_dir/manage.sh" "$site_dir/manage.sh"
 chmod 0755 "$site_dir/manage.sh"
+cp "$stage_dir/compose.verification-runtime.yaml" "$site_dir/compose.verification-runtime.yaml"
+chmod 0600 "$site_dir/compose.verification-runtime.yaml"
 configure_compose
 "${compose[@]}" config --quiet
 "${compose[@]}" up --no-deps --no-build --pull never --force-recreate -d --wait --wait-timeout 180 backend
 "${compose[@]}" up --no-deps --no-build --pull never --force-recreate -d --wait --wait-timeout 180 scanner-worker agent-worker frontend
+if [[ -n "$demo_running" ]]; then
+  "${compose[@]}" --profile verification-demo up --no-deps --no-build --pull never --force-recreate -d --wait --wait-timeout 180 verification-demo
+fi
+if [[ -n "$verification_running" ]]; then
+  "${compose[@]}" --profile verification up --no-deps --no-build --pull never --force-recreate -d --wait --wait-timeout 180 verification-worker
+fi
 "${compose[@]}" ps
 printf 'Installed application revision: '
 cat "$site_dir/application/revision.txt"

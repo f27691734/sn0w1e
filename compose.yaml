@@ -47,10 +47,24 @@ services:
 
   backend:
     <<: *app
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CELERY_BROKER_URL: redis://redis:6379/0
+      AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_REPORT_ROOT: /data/reports
+      AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
+      AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
+      AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
+      AUDIT_VERIFICATION_CONFIG: /etc/audit-verification/config.json
+      AUDIT_VERIFICATION_OPERATOR_TOKEN: ${AUDIT_VERIFICATION_OPERATOR_TOKEN:-}
     command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     volumes:
       - uploads:/data/uploads
       - reports:/data/reports:ro
+      - ./verification:/etc/audit-verification:ro
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -116,6 +130,33 @@ services:
       retries: 12
     networks: [web]
 
+  verification-worker:
+    <<: *app
+    profiles: [verification]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CELERY_BROKER_URL: redis://redis:6379/0
+      AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_VERIFICATION_CONFIG: /etc/audit-verification/config.json
+    env_file:
+      - path: ./verification-secrets.env
+        required: false
+    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "verification", "--concurrency=1", "--loglevel=INFO", "--hostname=verification@%h", "--pidfile=/tmp/verification.pid"]
+    volumes:
+      - uploads:/data/uploads:ro
+      - ./verification:/etc/audit-verification:ro
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    read_only: true
+    depends_on:
+      backend: {condition: service_healthy}
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+    networks: [data, verification-egress]
+
 volumes:
   postgres-data:
   redis-data:
@@ -125,5 +166,6 @@ volumes:
 networks:
   web:
   agent-egress:
+  verification-egress:
   data:
     internal: true
