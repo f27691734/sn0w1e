@@ -152,6 +152,9 @@ def render_pdf(document, destination):
         # Bounded paragraphs handle hostile long lines and can split over pages.
         for start in range(0, max(1, len(clean)), 1500):
             chunk = escape(clean[start:start + 1500]).replace("\n", "<br/>").replace("\t", "    ")
+            if kind == "code":
+                # Paragraph markup collapses ordinary spaces; code indentation is evidence.
+                chunk = chunk.replace(" ", "&#160;")
             story.append(Paragraph(chunk or " ", styles[kind]))
         if kind == "code":
             story.append(Spacer(1, 5))

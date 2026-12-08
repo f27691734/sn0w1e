@@ -159,3 +159,15 @@ def test_dispatch_ack_failure_preserves_already_completed_report(report_ready, m
     monkeypatch.setattr(report_api, "enqueue_report", accepted_but_ack_failed)
     response = client.post(f"/api/v1/scans/{job}/reports", json={})
     assert response.status_code == 202 and response.json()["data"]["status"] == "completed"
+
+
+def test_pdf_preserves_code_indentation(report_ready):
+    client, _, factory, job, _ = report_ready
+    from app.models import FindingEvidence
+    with factory.begin() as session:
+        evidence = session.scalar(select(FindingEvidence))
+        evidence.snippet = "if command:\n    execute(command)\nnext_step()"
+    identifier = generate(report_ready)
+    pdf = client.get(f"/api/v1/reports/{identifier}/download/pdf").content
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages).replace("\xa0", " ")
+    assert "    execute(command)" in text

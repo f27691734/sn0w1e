@@ -94,7 +94,7 @@ Phase 6 动态验证仍为后续独立阶段，本阶段不提供漏洞利用或
 
 ## 交付验证
 
-- 后端 87 项测试通过，包含中文 PDF、SARIF 官方 Schema、HTML 转义、快照不变性、筛选、文件校验、失败清理、活动任务互斥、队列确认丢失和历史数据迁移。
+- 后端 88 项测试通过，包含中文 PDF 与代码缩进、SARIF 官方 Schema、HTML 转义、快照不变性、筛选、文件校验、失败清理、活动任务互斥、队列确认丢失和历史数据迁移。
 - TypeScript 与 Vite 生产构建、Python 依赖检查、Alembic 模型一致性检查和 Compose 配置检查通过。
 - 10 个规则正/负样本和 10 个跨文件数据流正/负样本通过双线程重复回归，规则指纹稳定。该合成基线的 TP/FP/FN/TN 与适用范围保存在 quality-baseline.json。
 - 真实 PostgreSQL、Redis、Celery 两个执行槽下完成四个并行扫描和四份报告，观察到三个重叠扫描区间对。重放四个扫描任务 ID 后未产生重复发现或事件，跨任务数据隔离通过，记录见 concurrency-baseline.json。验证后恢复单 Scanner 执行槽。
