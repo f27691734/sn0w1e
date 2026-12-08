@@ -9,6 +9,9 @@ x-app: &app
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     CELERY_BROKER_URL: redis://redis:6379/0
     AUDIT_STORAGE_ROOT: /data/uploads
+    AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
+    AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
+    AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
   security_opt:
     - no-new-privileges:true
   cap_drop: [ALL]
@@ -70,13 +73,32 @@ services:
 
   agent-worker:
     <<: *app
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CELERY_BROKER_URL: redis://redis:6379/0
+      AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
+      AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
+      AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
+      AUDIT_LLM_API_KEY: ${AUDIT_LLM_API_KEY:-}
+      AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
+      AUDIT_LLM_MAX_OUTPUT_TOKENS: ${AUDIT_LLM_MAX_OUTPUT_TOKENS:-3000}
+      AUDIT_LLM_JSON_MODE: ${AUDIT_LLM_JSON_MODE:-false}
+      AUDIT_LLM_CA_BUNDLE: ${AUDIT_LLM_CA_BUNDLE:-}
+      LANGSMITH_TRACING: "false"
+      LANGCHAIN_TRACING_V2: "false"
     command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "agent", "--concurrency=1", "--loglevel=INFO", "--hostname=agent@%h"]
     depends_on:
       backend: {condition: service_healthy}
-    mem_limit: 512m
+    volumes:
+      - uploads:/data/uploads:ro
+    mem_limit: 1g
     cpus: 1
-    pids_limit: 64
-    networks: [data]
+    pids_limit: 128
+    networks: [data, agent-egress]
 
   frontend:
     build: ./frontend
@@ -98,5 +120,6 @@ volumes:
 
 networks:
   web:
+  agent-egress:
   data:
     internal: true

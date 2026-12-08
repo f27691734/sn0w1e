@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import ContextExplorer from '../components/ContextExplorer.vue'
+import AgentAudits from '../components/AgentAudits.vue'
 import { useRoute } from 'vue-router'
 import { errorMessage, formatTime, get, post, reviewLabels, severityLabels, type FindingDetail, type ReviewStatus, type Job } from '../api'
 
@@ -53,7 +54,7 @@ onMounted(async () => {
     <section class="panel">
       <div class="actions">
         <el-tag>{{ severityLabels[finding.severity] }}</el-tag>
-        <el-tag type="info">{{ finding.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</el-tag>
+        <el-tag type="info">{{ finding.engine === 'ai' ? 'AI' : finding.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</el-tag>
         <el-tag>{{ finding.analysis_kind === 'standards' ? '安全规范检查' : '漏洞候选挖掘' }}</el-tag>
         <el-tag type="info">置信度 {{ Math.round(finding.confidence * 100) }}%</el-tag>
         <el-tag type="success">{{ reviewLabels[finding.status] }}</el-tag>
@@ -71,6 +72,7 @@ onMounted(async () => {
       </div>
     </section>
     <ContextExplorer v-if="scan && finding.engine !== 'mock'" :job-id="scan.id" :status="scan.context_status" :finding-id="finding.id" />
+    <AgentAudits v-if="finding.engine !== 'mock'" :job-id="finding.job_id" :ready="true" :finding-id="finding.id" />
     <section class="panel">
       <h2>人工审核</h2>
       <el-form label-position="top" @submit.prevent>

@@ -4,6 +4,6 @@
 2. **Phase 1**：完成 ZIP 上传、任务、状态查询与 SSE、独立扫描与 Agent Worker、Mock 发现、人工审核和 Dashboard。运行后端测试、前端构建及 Compose 冒烟测试。
 3. **Phase 2**：已接入 Tree-sitter 和 Semgrep CE，建立五语言文件索引、技术栈线索和统一发现结构，支持内网运行镜像升级。CodeQL 后续评估。
 4. **Phase 3**：已建立五语言符号、引用、调用关系和有界静态数据依赖候选，提供跨文件上下文检索、动态扩展和 UTF-8 字节上界 Token 预算。
-5. **Phase 4**：接入 LangGraph、经验证的内部 LLM Adapter、Security Skills 与证据校验。
+5. **Phase 4**：已接入 LangGraph、OpenAI 兼容 Adapter 与 Mock、本地 Security Skills、只读工具、异步调查、结构与证据校验及页面展示。企业模型连通性在部署配置后验证。
 6. **Phase 5**：交付报告格式及扫描、误报、上下文和并发质量验证。
 7. **Phase 6**：独立评估隔离验证扩展接口和授权边界。

@@ -17,7 +17,7 @@ release_dir="$output_dir/runtime-update"
 mkdir -p "$release_dir"
 cp -R "$output_dir/application-package/application-update" "$release_dir/application-update"
 cp "$repo_dir/scripts/install-runtime.sh" "$release_dir/install.sh"
-cp "$repo_dir/docs/phase2.md" "$release_dir/README.md"
+cp "$repo_dir/docs/phase4.md" "$release_dir/README.md"
 cat > "$release_dir/compose.runtime.yaml" <<YAML
 services:
   backend:

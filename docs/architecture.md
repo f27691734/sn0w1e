@@ -1,6 +1,6 @@
 # 系统架构
 
-Phase 1 采用模块化单体。API、扫描 Worker、Agent Worker 独立运行，共用 Python 包。PostgreSQL 保存业务状态，Redis 保存 Celery 队列。扫描 Worker 以只读方式挂载上传卷。
+平台采用模块化单体。API、扫描 Worker、Agent Worker 独立运行，共用 Python 包。PostgreSQL 保存业务状态，Redis 保存 Celery 队列。扫描 Worker 以只读方式挂载上传卷。
 
 | 模块 | 职责及依赖 |
 | --- | --- |
@@ -12,15 +12,15 @@ Phase 1 采用模块化单体。API、扫描 Worker、Agent Worker 独立运行�
 | Review service | 保存状态、备注和审核历史 |
 | Dashboard | 聚合任务状态、发现类型、严重程度和每日任务量 |
 | Vue / Nginx | 上传、任务、实时日志、发现、审核与统计 |
-| Agent Worker | 独立 agent 队列，等待后续 LangGraph 阶段接入 |
+| Agent Worker | 独立 agent 队列，运行 LangGraph、LLM Adapter 和只读上下文工具 |
 
 任务状态为 `queued → running → completed/failed`。发布失败时记录失败并保留任务。Worker 使用数据库行锁协调重复投递，发现和完成状态同事务提交。ZIP 只在 Worker 中按成员读取，路径仅作为证据标识。API 和 Worker 不运行上传内容。开发版默认仅在宿主机环回地址发布前端端口。
 
-Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，Phase 3 已加入 CodeSymbol、CodeRelation 和 DataFlow，Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
+Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，Phase 3 已加入 CodeSymbol、CodeRelation 和 DataFlow，Phase 4 已加入 AgentRun、AgentAssessment 和 AgentEvent。Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
 
-## 后续数据实体
+## 分析与报告实体
 
-| 实体 | 预定关系和字段 |
+| 实体 | 关系和字段 |
 | --- | --- |
 | CodeFile | 属于 RepositorySnapshot，记录相对路径、语言、内容摘要及索引状态 |
 | CodeSymbol | 属于 CodeFile，记录符号名称、类型、签名和代码范围 |
@@ -46,7 +46,7 @@ flowchart LR
 
 analysis.repository 负责语言与技术栈线索、文件摘要和安全写入。analysis.parsing 负责五种 Tree-sitter 语法。analysis.semgrep 负责有界外部调用和输出验证。analysis.rules 负责服务器规则元数据，analysis.schemas 定义统一结果。Worker 选择 Mock 或 StaticScanner，并在同事务中保存索引、发现和完成状态。审计日志记录工具请求、完成、失败和覆盖警告。
 
-静态规则按 standards 与 discovery 独立选择，AI 适配器在后续阶段接入。Phase 2 的证据为文件位置和源代码片段。
+静态规则按 standards 与 discovery 独立选择，AI 适配器由独立 Agent 调查模块接入。Phase 2 的证据为文件位置和源代码片段。
 
 [Phase 2 范围、限制与部署](phase2.md)
 
@@ -54,6 +54,10 @@ analysis.repository 负责语言与技术栈线索、文件摘要和安全写入
 
 context.extraction 复用文件索引阶段的 AST，提取符号、引用与数据依赖中间表示。context.resolution 按语言、导入和作用域关联目标，保留动态与歧义状态。context.flow 使用有限轮次摘要传播生成 Source/Sink 依赖候选。context.persistence 将索引与扫描结果同事务提交。
 
-context.service 从图关系选择代码范围，并读取上传快照校验摘要。按函数、调用及父作用域选择上下文后，按字节范围去重、裁剪和计量。context.api 提供查询与检索接口，供页面及后续 Agent Tools 使用。
+context.service 从图关系选择代码范围，并读取上传快照校验摘要。按函数、调用及父作用域选择上下文后，按字节范围去重、裁剪和计量。context.api 提供查询与检索接口，供页面及 Agent Tools 使用。
 
 [Phase 3 范围、API 和限制](phase3.md)
+
+## Phase 4 AI 调查
+
+API 在已完成的静态扫描上创建 AgentRun，Celery agent 队列由独立 Agent Worker 执行。LLM Adapter 隔离 Mock 与 OpenAI 兼容协议，LangGraph 编排模型、只读上下文工具与输出校验。Security Skills 来自本地版本化模块。AgentAssessment 独立保存模型判断和证据，人工审核状态保持独立；只有程序确认关联完整的数据流可以生成待审核 AI 发现。模型网络仅连接 Agent Worker，上传卷只读，运行日志记录工具与模型执行状态。[模型配置和部署](phase4.md)。

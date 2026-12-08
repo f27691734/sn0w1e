@@ -239,3 +239,49 @@ class DataFlow(Base):
     category: Mapped[str] = mapped_column(String(32))
     path: Mapped[list[str]] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String(64))
+
+
+class AgentRun(Base):
+    __tablename__ = "agent_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    job_id: Mapped[str] = mapped_column(ForeignKey("scan_jobs.id"), index=True)
+    active_key: Mapped[str | None] = mapped_column(String(36), unique=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    mode: Mapped[str] = mapped_column(String(24))
+    provider: Mapped[str] = mapped_column(String(24))
+    model: Mapped[str] = mapped_column(String(200))
+    max_candidates: Mapped[int]
+    context_budget: Mapped[int]
+    model_calls: Mapped[int] = mapped_column(default=0)
+    tool_calls: Mapped[int] = mapped_column(default=0)
+    summary: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentAssessment(Base):
+    __tablename__ = "agent_assessments"
+    __table_args__ = (UniqueConstraint("run_id", "candidate_id", name="uq_agent_assessment_candidate"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
+    candidate_id: Mapped[str] = mapped_column(String(36))
+    finding_id: Mapped[str | None] = mapped_column(ForeignKey("findings.id"), index=True)
+    verdict: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[Severity] = mapped_column(Enum(Severity, native_enum=False))
+    confidence: Mapped[float]
+    rationale: Mapped[str] = mapped_column(Text)
+    recommendation: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[list[dict]] = mapped_column(JSON)
+    evidence_complete: Mapped[bool]
+
+
+class AgentEvent(Base):
+    __tablename__ = "agent_events"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
+    event: Mapped[str] = mapped_column(String(48))
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -1,10 +1,14 @@
 # AI Security Audit Platform
 
-内部代码安全审计平台。Phase 3 支持 ZIP 上传、五语言静态扫描、符号与调用索引、Source/Sink 数据依赖候选、结构化上下文检索、人工审核和 Dashboard。保留 Mock Scanner 用于演示回归。
+内部代码安全审计平台。Phase 4 支持 ZIP 上传、五语言静态扫描、仓库上下文引擎、LangGraph AI 调查、OpenAI 兼容模型、结构化证据、人工审核和 Dashboard。保留 Mock Scanner 与 Mock LLM 用于演示回归。
 
-## Phase 3 应用包更新
+## Phase 4 AI 审计与模型配置
 
-已安装 Phase 2 时，安装小应用包即可接入上下文引擎。[Phase 3 功能和升级教程](docs/phase3.md)
+首次升级使用包含 LangGraph 依赖的运行升级包，已包含配套应用更新。默认 Mock，可在部署目录 .env 填写模型基础地址、模型名和 API Key。[Phase 4 升级与模型接入教程](docs/phase4.md)
+
+## 历史 Phase 3 应用包更新
+
+历史 Phase 3 版本可在 Phase 2 运行环境上安装小应用包接入上下文引擎，当前 Phase 4 请使用上方运行升级教程。[Phase 3 功能和升级教程](docs/phase3.md)
 
 ## 从 Phase 1 升级到 Phase 2
 

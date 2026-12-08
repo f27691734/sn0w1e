@@ -56,6 +56,7 @@ onMounted(() => load())
       </el-select>
       <el-select v-model="engine" clearable placeholder="扫描来源" aria-label="扫描来源">
         <el-option value="semgrep" label="Semgrep" />
+        <el-option value="ai" label="AI" />
         <el-option value="mock" label="Mock" />
       </el-select>
       <el-select v-model="analysisKind" clearable placeholder="审计流程" aria-label="审计流程">
@@ -70,7 +71,7 @@ onMounted(() => load())
         <template #default="{ row }"><RouterLink :to="'/findings/' + row.id">{{ row.title }}</RouterLink></template>
       </el-table-column>
       <el-table-column label="来源" width="100">
-        <template #default="{ row }">{{ row.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</template>
+        <template #default="{ row }">{{ row.engine === 'ai' ? 'AI' : row.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</template>
       </el-table-column>
       <el-table-column label="类型" min-width="130">
         <template #default="{ row }">{{ findingTypeLabels[row.finding_type] ?? row.finding_type }}</template>

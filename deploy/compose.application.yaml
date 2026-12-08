@@ -1,16 +1,39 @@
 services:
   backend:
+    environment:
+      AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
+      AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
+      AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
     volumes:
       - ./application/backend:/app:ro
   scanner-worker:
     volumes:
       - ./application/backend:/app:ro
   agent-worker:
+    environment:
+      AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
+      AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
+      AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
+      AUDIT_LLM_API_KEY: ${AUDIT_LLM_API_KEY:-}
+      AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
+      AUDIT_LLM_MAX_OUTPUT_TOKENS: ${AUDIT_LLM_MAX_OUTPUT_TOKENS:-3000}
+      AUDIT_LLM_JSON_MODE: ${AUDIT_LLM_JSON_MODE:-false}
+      AUDIT_LLM_CA_BUNDLE: ${AUDIT_LLM_CA_BUNDLE:-}
+      LANGSMITH_TRACING: "false"
+      LANGCHAIN_TRACING_V2: "false"
+    mem_limit: 1g
+    pids_limit: 128
+    networks: [data, agent-egress]
     volumes:
       - ./application/backend:/app:ro
+      - uploads:/data/uploads:ro
   frontend:
     ports: !override
       - "${AUDIT_BIND_ADDRESS:-0.0.0.0}:${AUDIT_PORT:-8089}:80"
     volumes:
       - ./application/frontend:/usr/share/nginx/html:ro
       - ./application/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+networks:
+  agent-egress:
