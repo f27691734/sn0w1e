@@ -85,7 +85,7 @@ services:
     depends_on:
       backend: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1/api/v1/health"]
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1/api/v1/health"]
       interval: 5s
       timeout: 3s
       retries: 12
