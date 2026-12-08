@@ -1,0 +1,70 @@
+:root {
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #17243b;
+  background: #f4f6fb;
+  font-synthesis: none;
+  --el-color-primary: #3759dd;
+  --muted: #566682;
+  --border: #dde5f1;
+  --surface: #fff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+a { color: #274cc8; text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, a, input { touch-action: manipulation; }
+.layout { display: grid; grid-template-columns: 226px minmax(0, 1fr); min-height: 100vh; }
+.sidebar { background: #14213b; color: #ecf0ff; min-height: 100vh; padding: 34px 18px 26px; display: flex; flex-direction: column; gap: 45px; }
+.brand { display: flex; align-items: center; gap: 12px; padding-left: 7px; color: #fff; font-size: 16px; font-weight: 700; }
+.brand:hover { text-decoration: none; }
+.brand small { display: block; color: #a7b6d5; font-size: 12px; font-weight: 500; margin-top: 4px; }
+.brand-mark { display: grid; place-items: center; background: #5975f6; border-radius: 11px; width: 39px; height: 39px; font-size: 22px; }
+.sidebar nav { display: grid; gap: 7px; }
+.sidebar nav a { color: #bccaea; border-radius: 8px; padding: 11px 13px; display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.sidebar nav a.selected, .sidebar nav a:hover { background: #25375d; color: #fff; text-decoration: none; }
+.nav-icon { width: 21px; text-align: center; font-size: 19px; line-height: 1; }
+.environment { margin-top: auto; padding: 12px 8px 0; color: #b3c1de; font-size: 12px; border-top: 1px solid #32415e; }
+.environment span { display: inline-block; background: #79dbac; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; }
+.workspace { padding: 38px clamp(20px, 4vw, 58px); min-width: 0; max-width: 1600px; width: 100%; margin: 0 auto; }
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 26px; }
+h1 { margin: 0; font-size: clamp(25px, 3vw, 34px); line-height: 1.2; letter-spacing: -.025em; overflow-wrap: anywhere; }
+h2 { margin: 0 0 16px; font-size: 17px; }
+p { line-height: 1.65; overflow-wrap: anywhere; }
+.subtitle { color: var(--muted); margin: 9px 0 0; }
+.panel, .metric { padding: 22px; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; min-width: 0; }
+.panel + .panel { margin-top: 20px; }
+.panel.narrow { max-width: 720px; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; margin-bottom: 20px; }
+.metric { color: var(--muted); font-size: 14px; }
+.metric strong { color: #162440; display: block; margin-top: 10px; font-size: 33px; font-weight: 700; }
+.chart { min-height: 250px; width: 100%; }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 20px; }
+.split .panel { margin-top: 0; }
+.breakdown { margin: 0; }
+.breakdown div { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border); padding: 10px 0; }
+.breakdown dd { margin: 0; font-weight: 650; }
+.controls, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.controls { margin-bottom: 18px; }
+.controls .el-input, .controls .el-select { width: 155px; }
+.pager { justify-content: flex-end; margin-top: 18px; }
+.error { margin-bottom: 18px; }
+.location { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.code, .event-list { background: #f4f7fd; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.event-list { list-style: none; margin: 0; }
+.event-list li { padding: 7px 0; line-height: 1.6; }
+.event-list time { display: inline-block; color: var(--muted); margin-right: 12px; }
+.back { display: inline-block; margin-bottom: 14px; font-size: 13px; }
+.upload { display: block; width: 100%; padding: 15px; border: 1px dashed #8194bd; border-radius: 8px; background: #f4f7ff; }
+@media (max-width: 800px) {
+  .layout { display: block; }
+  .sidebar { min-height: 0; gap: 16px; padding: 16px; }
+  .sidebar nav { display: flex; flex-wrap: wrap; }
+  .sidebar nav a { padding: 6px 10px; }
+  .environment { display: none; }
+  .workspace { padding: 23px 16px; }
+}
+@media (max-width: 530px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split { grid-template-columns: 1fr; }
+  .panels, .panel { padding: 16px; }
+}

@@ -1,0 +1,104 @@
+from datetime import datetime
+from typing import Generic, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .models import JobStatus, ReviewStatus, Severity
+
+T = TypeVar("T")
+
+
+class Envelope(BaseModel, Generic[T]):
+    data: T
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScanRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    project_name: str = Field(min_length=1, max_length=120)
+    standards: bool = True
+    discovery: bool = True
+
+
+class JobView(Record):
+    id: str
+    status: JobStatus
+    progress: int
+    standards: bool
+    discovery: bool
+    languages: list[str]
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class JobRow(JobView):
+    project_name: str
+
+
+class FindingView(Record):
+    id: str
+    job_id: str
+    finding_type: str
+    severity: Severity
+    confidence: float
+    status: ReviewStatus
+    title: str
+    file_path: str
+    line: int
+
+
+class EvidenceView(Record):
+    file_path: str
+    line: int
+    snippet: str
+
+
+class ReviewView(Record):
+    id: str
+    status: ReviewStatus
+    note: str
+    created_at: datetime
+
+
+class FindingDetail(FindingView):
+    description: str
+    recommendation: str
+    evidence: list[EvidenceView]
+    reviews: list[ReviewView]
+
+
+class ReviewRequest(BaseModel):
+    status: ReviewStatus
+    note: str = Field(default="", max_length=2000)
+
+    @field_validator("note")
+    @classmethod
+    def valid_note(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Note contains a null character.")
+        return value
+
+
+class EventView(Record):
+    id: int
+    event: str
+    message: str
+    created_at: datetime
+
+
+class TrendPoint(BaseModel):
+    date: str
+    count: int
+
+
+class DashboardView(BaseModel):
+    jobs: int
+    findings: int
+    job_statuses: dict[str, int]
+    severities: dict[str, int]
+    finding_types: dict[str, int]
+    trend: list[TrendPoint]

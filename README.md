@@ -1,0 +1,149 @@
+# AI Security Audit Platform
+
+内部代码安全审计平台。当前版本支持 ZIP 上传、Celery 异步演示扫描、SSE 扫描日志、代码证据、人工审核和 Dashboard。Mock Scanner 根据显式演示标记产生发现，用于验证业务流程。
+
+## 本地安装和启动
+
+### 1. 安装依赖
+
+| 系统 | 需要安装 |
+| --- | --- |
+| Windows | Git、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)。使用 WSL 2 后端和 Linux 容器模式。 |
+| macOS | Git、[Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/)。按本机芯片选择 Apple silicon 或 Intel 安装包。 |
+| Linux | Git、[Docker Engine](https://docs.docker.com/engine/install/)、[Compose v2 插件](https://docs.docker.com/compose/install/linux/)。也可安装 Docker Desktop。 |
+
+启动 Docker 后运行 `git --version`、`docker version` 和 `docker compose version` 检查安装。启动命令使用 `docker compose up --wait`，建议使用当前受支持的 Compose v2。首次构建需要下载 Docker Hub 镜像、PyPI 和 npm 依赖。容器会提供 Python 3.12、Node.js 24、PostgreSQL 17、Redis 7 和 Nginx，宿主机只需安装上表中的软件。
+
+### 2. 克隆代码并配置密码
+
+```sh
+git clone --branch main https://github.com/f27691734/sn0w1e.git
+cd sn0w1e
+```
+
+任选一种方式创建 `.env`。首次创建后，继续使用同一份配置来访问已有 PostgreSQL 数据。
+
+- **手工配置**：将 `.env.example` 复制为 `.env`，为 `POSTGRES_PASSWORD` 填入随机密码。建议使用随机十六进制字符串，避免 shell 和 Compose 的特殊字符转义。
+- **macOS、Linux 或 WSL**：已安装 OpenSSL 时可直接执行以下命令。
+- **Windows PowerShell**：使用下方 PowerShell 命令生成配置。
+
+macOS、Linux 或 WSL：
+
+```sh
+if [ ! -f .env ]; then
+  audit_password=$(openssl rand -hex 24) &&
+    (umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\nAUDIT_PORT=8089\n' "$audit_password" > .env)
+fi
+```
+
+Windows PowerShell：
+
+```powershell
+if (-not (Test-Path .env)) {
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  try {
+    $bytes = New-Object byte[] 24
+    $rng.GetBytes($bytes)
+    $password = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+    @("POSTGRES_PASSWORD=$password", "AUDIT_PORT=8089") | Set-Content -Encoding ascii .env
+  } finally {
+    $rng.Dispose()
+  }
+}
+```
+
+### 3. 启动和检查
+
+```sh
+docker compose config --quiet
+docker compose up --build -d --wait
+docker compose ps
+```
+
+在运行 Docker 的本机打开 **http://127.0.0.1:8089**。也可在浏览器打开 `http://127.0.0.1:8089/api/v1/health`，预期返回 `{"data":{"status":"ok"}}`。如果改了 `AUDIT_PORT`，两处地址都要换成新端口。
+
+Phase 1 没有登录账号。Compose 默认只向宿主机环回地址发布 Nginx 端口，PostgreSQL 和 Redis 在容器内部网络中运行。接入共享网络前，需要另行配置 TLS 和访问控制。
+
+## 用一个 ZIP 验证扫描流程
+
+在任意目录新建 `demo.py`，内容如下：
+
+```python
+# AUDIT_MOCK_STANDARD
+# AUDIT_MOCK_FINDING
+```
+
+将它压缩为普通 ZIP。可使用系统的压缩功能，PowerShell 可执行 `Compress-Archive -Path demo.py -DestinationPath audit-demo.zip`。
+
+1. 在「新建扫描」填写项目名称，上传 ZIP，保持两个扫描选项打开并提交。
+2. 在任务详情等待「已完成」，检查语言为 Python，扫描日志显示两条演示发现。
+3. 打开任一发现，查看文件行号和代码证据，提交「确认发现」或「标记误报」。审核历史会显示备注。
+4. 返回 Dashboard 检查任务与发现统计。
+
+普通项目没有演示标记时会产生零条发现。上传上限为 32 MiB，最多 5,000 个成员，声明的解压总大小上限为 128 MiB。超过 2 MiB 的单个源文件会被跳过并记录事件。
+
+## 日常操作与排错
+
+| 场景 | 操作 |
+| --- | --- |
+| 查看日志和运行状态 | `docker compose ps`、`docker compose logs --tail=100 frontend backend scanner-worker` |
+| 8089 端口已占用 | 在 `.env` 中将 `AUDIT_PORT` 改为一个未占用的端口，再运行 `docker compose up -d --wait`。 |
+| 页面打不开 | 检查 Docker 已启动、服务通过健康检查，并访问 Docker 宿主机上的端口。 |
+| 任务长期排队 | 检查 `docker compose logs --tail=100 backend scanner-worker redis`。修复队列连接后，可重新提交失败的任务。 |
+| 数据库密码错误 | 核对 `.env` 与初始化数据卷时的密码。已有 PostgreSQL 卷的密码需通过数据库管理流程修改。 |
+| 停止服务并保留数据 | `docker compose down`。PostgreSQL、Redis 和上传文件分别保存在命名卷中。 |
+| 拉取更新并重新部署 | `git pull --ff-only` 后执行 `docker compose up --build -d --wait`。启动时会执行 Alembic 升级。 |
+
+首次构建遇到企业 TLS 代理时，可以给两个 Dockerfile 的依赖安装步骤挂载名为 `build_ca` 的 BuildKit secret。Python 需要包含代理 CA 的信任链，Node 使用代理 CA 作为额外信任根。下方 Codex Cloud 命令可用作 Compose 配置示例。
+
+## 本地运行测试和前端构建
+
+仅在宿主机直接运行开发命令时，额外安装 **Python 3.12（含 pip 和 venv）** 与 **Node.js 24（含 npm）**。后端测试使用 SQLite 和临时存储。
+
+在仓库根目录执行以下命令。Windows 将 Python 命令中的 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`，必要时用 `py -3.12` 代替 `python3`。
+
+```sh
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[test]'
+.venv/bin/python -m pytest
+
+cd ../frontend
+npm ci
+npm run build
+```
+
+[架构](docs/architecture.md) · [实施计划](docs/implementation-plan.md)
+
+## 在 Codex Cloud 的 TLS 代理下重新构建
+
+运行下列命令前先生成 `.env`。使用临时 Compose 覆盖配置向构建步骤提供 CA。
+
+```sh
+(
+  set -eu
+  : "${CODEX_PROXY_CERT:?Missing Codex proxy CA path}"
+  audit_ca_override=$(mktemp)
+  trap 'rm -f -- "$audit_ca_override"' EXIT
+  cat > "$audit_ca_override" <<'YAML'
+services:
+  backend:
+    build:
+      secrets:
+        - source: pip_ca
+          target: build_ca
+  frontend:
+    build:
+      secrets:
+        - source: node_ca
+          target: build_ca
+secrets:
+  pip_ca:
+    file: /etc/ssl/certs/ca-certificates.crt
+  node_ca:
+    file: ${CODEX_PROXY_CERT}
+YAML
+  docker compose -f compose.yaml -f "$audit_ca_override" build backend frontend
+  docker compose up --no-build -d --wait
+)
+```

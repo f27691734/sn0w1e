@@ -1,0 +1,102 @@
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME}-backend:local
+  build: ./backend
+  init: true
+  environment:
+    POSTGRES_HOST: postgres
+    POSTGRES_DB: audit
+    POSTGRES_USER: audit
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    CELERY_BROKER_URL: redis://redis:6379/0
+    AUDIT_STORAGE_ROOT: /data/uploads
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "audit", "-d", "audit"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [data]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [data]
+
+  backend:
+    <<: *app
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [web, data]
+
+  scanner-worker:
+    <<: *app
+    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "scanner", "--concurrency=1", "--loglevel=INFO", "--hostname=scanner@%h"]
+    volumes:
+      - uploads:/data/uploads:ro
+    depends_on:
+      backend: {condition: service_healthy}
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+    networks: [data]
+
+  agent-worker:
+    <<: *app
+    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "agent", "--concurrency=1", "--loglevel=INFO", "--hostname=agent@%h"]
+    depends_on:
+      backend: {condition: service_healthy}
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+    networks: [data]
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${AUDIT_PORT:-8089}:80"
+    depends_on:
+      backend: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1/api/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [web]
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads:
+
+networks:
+  web:
+  data:
+    internal: true
