@@ -16,7 +16,7 @@ Phase 1 采用模块化单体。API、扫描 Worker、Agent Worker 独立运行�
 
 任务状态为 `queued → running → completed/failed`。发布失败时记录失败并保留任务。Worker 使用数据库行锁协调重复投递，发现和完成状态同事务提交。ZIP 只在 Worker 中按成员读取，路径仅作为证据标识。API 和 Worker 不运行上传内容。开发版默认仅在宿主机环回地址发布前端端口。
 
-Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。CodeFile 和 SecurityRule 随代码分析加入，CodeSymbol 和 CodeRelation 随上下文引擎加入，Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
+Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，CodeSymbol 和 CodeRelation 随上下文引擎加入，Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
 
 ## 后续数据实体
 
@@ -29,3 +29,23 @@ Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingRevi
 | Report | 属于 ScanJob，记录格式、生成状态、生成时间和存储引用 |
 
 Verification Engine 的扩展边界在扫描和审核流程之外。后续适配器接收已确认发现的引用、经授权的隔离环境引用及范围约束，并返回结构化状态、证据引用和审计事件。Phase 1 无验证任务、端点或权限。
+
+## Phase 2 代码分析模块
+
+```mermaid
+flowchart LR
+    ZIP[仓库 ZIP] --> Repository[有界读取与文件索引]
+    Repository --> AST[Tree-sitter 语法解析]
+    Repository --> Workspace[私有临时源文件目录]
+    Rules[本地安全规则] --> Semgrep[Semgrep CE 子进程]
+    Workspace --> Semgrep
+    Semgrep --> Normalize[Pydantic 结果归一化及位置验证]
+    AST --> Files[CodeFile]
+    Normalize --> Findings[Finding 与代码证据]
+```
+
+analysis.repository 负责语言与技术栈线索、文件摘要和安全写入。analysis.parsing 负责五种 Tree-sitter 语法。analysis.semgrep 负责有界外部调用和输出验证。analysis.rules 负责服务器规则元数据，analysis.schemas 定义统一结果。Worker 选择 Mock 或 StaticScanner，并在同事务中保存索引、发现和完成状态。审计日志记录工具请求、完成、失败和覆盖警告。
+
+静态规则按 standards 与 discovery 独立选择，AI 适配器在后续阶段接入。Phase 2 的证据为文件位置和源代码片段。
+
+[Phase 2 范围、限制与部署](phase2.md)

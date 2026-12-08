@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, Enum, ForeignKey, String, Text
+from sqlalchemy import JSON, CheckConstraint, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -14,6 +14,11 @@ def utcnow():
 
 def new_id():
     return str(uuid4())
+
+
+class ScannerKind(StrEnum):
+    static = "static"
+    mock = "mock"
 
 
 class JobStatus(StrEnum):
@@ -64,7 +69,13 @@ class ScanJob(Base):
     progress: Mapped[int] = mapped_column(default=0)
     standards: Mapped[bool]
     discovery: Mapped[bool]
+    scanner: Mapped[ScannerKind] = mapped_column(
+        Enum(ScannerKind, native_enum=False, create_constraint=True),
+        default=ScannerKind.static, server_default="mock",
+    )
     languages: Mapped[list[str]] = mapped_column(JSON, default=list)
+    technologies: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -72,10 +83,19 @@ class ScanJob(Base):
 
 class Finding(Base):
     __tablename__ = "findings"
-    __table_args__ = (CheckConstraint("confidence BETWEEN 0 AND 1", name="finding_confidence_range"),)
+    __table_args__ = (
+        CheckConstraint("confidence BETWEEN 0 AND 1", name="finding_confidence_range"),
+        UniqueConstraint("job_id", "fingerprint", name="uq_finding_job_fingerprint"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     job_id: Mapped[str] = mapped_column(ForeignKey("scan_jobs.id"), index=True)
     finding_type: Mapped[str] = mapped_column(String(64), index=True)
+    engine: Mapped[str] = mapped_column(String(32), default="mock", server_default="mock")
+    analysis_kind: Mapped[str] = mapped_column(String(32), default="discovery", server_default="discovery")
+    rule_id: Mapped[str | None] = mapped_column(ForeignKey("security_rules.id", name="fk_findings_rule_id"), index=True)
+    cwe: Mapped[str | None] = mapped_column(String(32))
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    end_line: Mapped[int | None]
     severity: Mapped[Severity] = mapped_column(
         Enum(Severity, native_enum=False, create_constraint=True), index=True
     )
@@ -116,3 +136,38 @@ class AuditLog(Base):
     event: Mapped[str] = mapped_column(String(48))
     message: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CodeFile(Base):
+    __tablename__ = "code_files"
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "file_path", name="uq_code_file_snapshot_path"),
+        CheckConstraint("size_bytes >= 0 AND line_count >= 0", name="code_file_size_range"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    snapshot_id: Mapped[str] = mapped_column(ForeignKey("repository_snapshots.id"), index=True)
+    file_path: Mapped[str] = mapped_column(String(512))
+    language: Mapped[str | None] = mapped_column(String(32), index=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int]
+    line_count: Mapped[int]
+    parse_status: Mapped[str] = mapped_column(String(32), index=True)
+    reason: Mapped[str | None] = mapped_column(String(240))
+    root_type: Mapped[str | None] = mapped_column(String(64))
+    named_node_count: Mapped[int | None]
+    parse_error_count: Mapped[int] = mapped_column(default=0)
+
+
+class SecurityRule(Base):
+    __tablename__ = "security_rules"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[str] = mapped_column(String(24))
+    title: Mapped[str] = mapped_column(String(160))
+    analysis_kind: Mapped[str] = mapped_column(String(32))
+    languages: Mapped[list[str]] = mapped_column(JSON)
+    finding_type: Mapped[str] = mapped_column(String(64))
+    severity: Mapped[Severity] = mapped_column(Enum(Severity, native_enum=False, create_constraint=True))
+    confidence: Mapped[float]
+    cwe: Mapped[str] = mapped_column(String(32))
+    description: Mapped[str] = mapped_column(Text)
+    recommendation: Mapped[str] = mapped_column(Text)

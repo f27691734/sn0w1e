@@ -4,18 +4,18 @@
 
 ## 首次切换现有离线部署
 
-下载 Release 中的 ai-security-audit-application.tar.gz 和同名 .sha256 文件，放在同一目录。核对 SHA256 后，将包解压到独立目录：
+下载 Release 中的 ai-security-audit-application.tar.gz 和同名 .sha256 文件，放在同一目录。在现有离线部署目录下核对 SHA256，再将包解压到独立目录：
 
 ```bash
 sha256sum -c ai-security-audit-application.tar.gz.sha256
 mkdir update-release
 tar -xzf ai-security-audit-application.tar.gz -C update-release
-bash update-release/application-update/install.sh /data_disk/w00918904/sn0w1e/ai-security-audit-offline
+bash update-release/application-update/install.sh "$PWD"
 ```
 
 每次更新使用新的解压目录，例如 update-release-2，便于识别版本和保留原包。安装器保留部署目录的 .env，使用已有镜像进行运行依赖检查。依赖匹配时，安装器停止应用容器，备份原应用目录，复制经过校验的新代码并重建应用容器。原来的 PostgreSQL、Redis 和数据卷继续使用，原 compose.expose.yaml 会被加载。
 
-当前应用包沿用 Phase 1 运行依赖，支持此前发布的 offline-8a3eb1eb90e6 镜像。安装器需要 Docker、包内 Compose、Bash 和 Linux 常用的 flock 等工具。前端默认通过 0.0.0.0:8089 提供访问，可在部署目录 .env 设置 AUDIT_BIND_ADDRESS 和 AUDIT_PORT。已有 compose.expose.yaml 的端口配置具有更高优先级。
+应用包需要配套的运行依赖。Phase 2 首次升级请使用 [运行升级包](phase2.md)，其中包含 Semgrep、Tree-sitter 和匹配的应用包。安装器需要 Docker、包内 Compose、Bash 和 Linux 常用的 flock 等工具。前端默认通过 0.0.0.0:8089 提供访问，可在部署目录 .env 设置 AUDIT_BIND_ADDRESS 和 AUDIT_PORT。已有 compose.expose.yaml 的端口配置具有更高优先级。
 
 ## 后续应用更新
 
@@ -27,15 +27,15 @@ bash update-release/application-update/install.sh /data_disk/w00918904/sn0w1e/ai
 
 ## 日常管理
 
-切换到应用包模式后，使用应用包安装器进行更新；在离线部署目录使用以下命令管理服务。原 start.sh 用于首次导入镜像，日常启动需加载应用挂载配置：
+切换到应用包模式后，使用应用包安装器进行更新。在离线部署目录使用以下命令管理服务。安装器会生成 manage.sh，自动加载 runtime、application 和 expose 配置。原 start.sh 用于首次导入镜像，日常使用：
 
 ```bash
-./docker-compose -p sn0w1e -f compose.yaml -f compose.application.yaml -f compose.expose.yaml ps
-./docker-compose -p sn0w1e -f compose.yaml -f compose.application.yaml -f compose.expose.yaml logs --tail=100 backend scanner-worker
-./docker-compose -p sn0w1e -f compose.yaml -f compose.application.yaml -f compose.expose.yaml up --no-build --pull never -d --wait
+./manage.sh ps
+./manage.sh logs --tail=100 backend scanner-worker
+./manage.sh up --no-build --pull never -d --wait
 ```
 
-没有 compose.expose.yaml 的部署，省略对应 -f 参数。使用自定义 Compose 项目名时，安装脚本通过 AUDIT_COMPOSE_PROJECT 指定该名称，日常命令相应更换 -p 值。
+使用自定义 Compose 项目名时，安装脚本和 manage.sh 均通过 AUDIT_COMPOSE_PROJECT 指定该名称。
 
 ## 哪些改动需要更新镜像
 

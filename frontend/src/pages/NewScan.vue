@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { errorMessage, post, type Job } from '../api'
+import { errorMessage, post, scannerLabels, type Job } from '../api'
 
 const router = useRouter()
 const projectName = ref('')
 const archive = ref<File>()
 const standards = ref(true)
 const discovery = ref(true)
+const scanner = ref<'static' | 'mock'>('static')
 const busy = ref(false)
 const error = ref('')
 
@@ -27,6 +28,7 @@ async function submit() {
   body.set('project_name', projectName.value.trim())
   body.set('standards', String(standards.value))
   body.set('discovery', String(discovery.value))
+  body.set('scanner', scanner.value)
   busy.value = true
   try {
     const scan = await post<Job>('/scans', body)
@@ -51,6 +53,11 @@ async function submit() {
       </el-form-item>
       <el-form-item label="代码 ZIP（最大 32 MiB）">
         <input class="upload" type="file" accept=".zip,application/zip" required aria-label="代码 ZIP" @change="chooseFile">
+      </el-form-item>
+      <el-form-item label="扫描引擎">
+        <el-select v-model="scanner" aria-label="扫描引擎">
+          <el-option v-for="(label, key) in scannerLabels" :key="key" :value="key" :label="label" />
+        </el-select>
       </el-form-item>
       <el-form-item label="扫描选项">
         <div class="actions">

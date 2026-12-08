@@ -1,0 +1,58 @@
+name: Build runtime update
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - backend/pyproject.toml
+      - backend/Dockerfile
+      - scripts/package-runtime.sh
+      - scripts/install-runtime.sh
+      - .github/workflows/runtime-release.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: runtime-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build backend runtime
+        run: docker build -t ai-security-audit-backend:release ./backend
+
+      - name: Prepare and verify runtime update
+        env:
+          AUDIT_RUNTIME_IMAGE: ai-security-audit-backend:release
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/package-runtime.sh "$RUNNER_TEMP/runtime-release"
+          cd "$RUNNER_TEMP/runtime-release/runtime-update"
+          sha256sum -c SHA256SUMS
+
+      - name: Publish runtime update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "runtime-amd64-${GITHUB_SHA:0:12}" \
+            --target "$GITHUB_SHA" \
+            --title "Linux amd64 runtime update" \
+            --notes-file docs/phase2.md \
+            "$RUNNER_TEMP/runtime-release/ai-security-audit-runtime-amd64.tar.gz" \
+            "$RUNNER_TEMP/runtime-release/ai-security-audit-runtime-amd64.tar.gz.sha256"

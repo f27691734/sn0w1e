@@ -46,7 +46,7 @@ def workflow(tmp_path, monkeypatch):
 
 def upload(client, zip_content, **options):
     return client.post(
-        "/api/v1/scans", data={"project_name": "Sample project", **options},
+        "/api/v1/scans", data={"project_name": "Sample project", "scanner": "mock", **options},
         files={"archive": ("repo.zip", zip_content, "application/zip")},
     )
 

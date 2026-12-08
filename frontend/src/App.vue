@@ -27,7 +27,7 @@ function selected(path: string) {
           <span class="nav-icon" aria-hidden="true">{{ link.icon }}</span>{{ link.label }}
         </RouterLink>
       </nav>
-      <div class="environment"><span></span> Mock 扫描模式</div>
+      <div class="environment"><span></span> 代码安全审计</div>
     </aside>
     <main class="workspace">
       <RouterView :key="route.fullPath" />

@@ -8,6 +8,8 @@ const findings = ref<Finding[]>([])
 const severity = ref<Severity>()
 const review = ref<ReviewStatus>()
 const findingType = ref<string>()
+const engine = ref<string>()
+const analysisKind = ref<string>()
 const search = ref('')
 const offset = ref(0)
 const pageSize = 20
@@ -21,6 +23,7 @@ async function load(nextOffset = 0) {
     findings.value = await get<Finding[]>('/findings', {
       job_id: jobId, severity: severity.value || undefined,
       status: review.value || undefined, finding_type: findingType.value || undefined,
+      engine: engine.value || undefined, analysis_kind: analysisKind.value || undefined,
       q: search.value.trim(), offset: nextOffset, limit: pageSize,
     })
     offset.value = nextOffset
@@ -37,7 +40,7 @@ onMounted(() => load())
 <template>
   <RouterLink v-if="jobId" class="back" :to="'/scans/' + jobId">← 返回扫描详情</RouterLink>
   <header class="page-header">
-    <div><h1>漏洞列表</h1><p class="subtitle">筛选和审核 Mock 扫描生成的演示发现。</p></div>
+    <div><h1>漏洞列表</h1><p class="subtitle">查看规则发现及人工审核结果。</p></div>
   </header>
   <section class="panel">
     <form class="controls" @submit.prevent="load()">
@@ -51,12 +54,23 @@ onMounted(() => load())
       <el-select v-model="findingType" clearable placeholder="发现类型" aria-label="发现类型">
         <el-option v-for="(label, key) in findingTypeLabels" :key="key" :value="key" :label="label" />
       </el-select>
+      <el-select v-model="engine" clearable placeholder="扫描来源" aria-label="扫描来源">
+        <el-option value="semgrep" label="Semgrep" />
+        <el-option value="mock" label="Mock" />
+      </el-select>
+      <el-select v-model="analysisKind" clearable placeholder="审计流程" aria-label="审计流程">
+        <el-option value="standards" label="安全规范检查" />
+        <el-option value="discovery" label="漏洞候选挖掘" />
+      </el-select>
       <el-button native-type="submit" type="primary" :loading="loading">搜索</el-button>
     </form>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
     <el-table v-loading="loading" :data="findings" empty-text="没有匹配的发现">
       <el-table-column label="发现" min-width="170">
         <template #default="{ row }"><RouterLink :to="'/findings/' + row.id">{{ row.title }}</RouterLink></template>
+      </el-table-column>
+      <el-table-column label="来源" width="100">
+        <template #default="{ row }">{{ row.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</template>
       </el-table-column>
       <el-table-column label="类型" min-width="130">
         <template #default="{ row }">{{ findingTypeLabels[row.finding_type] ?? row.finding_type }}</template>

@@ -63,9 +63,9 @@ services:
       - uploads:/data/uploads:ro
     depends_on:
       backend: {condition: service_healthy}
-    mem_limit: 512m
+    mem_limit: 1g
     cpus: 1
-    pids_limit: 64
+    pids_limit: 128
     networks: [data]
 
   agent-worker:

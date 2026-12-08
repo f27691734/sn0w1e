@@ -9,7 +9,10 @@ export interface Job {
   project_name: string
   status: JobStatus
   progress: number
+  scanner: 'static' | 'mock'
   languages: string[]
+  technologies: string[]
+  warnings: string[]
   standards: boolean
   discovery: boolean
   error: string | null
@@ -21,6 +24,11 @@ export interface Finding {
   id: string
   job_id: string
   finding_type: string
+  engine: string
+  analysis_kind: string
+  rule_id: string | null
+  cwe: string | null
+  end_line: number | null
   severity: Severity
   confidence: number
   status: ReviewStatus
@@ -65,6 +73,10 @@ export const reviewLabels: Record<ReviewStatus, string> = {
 }
 
 export const findingTypeLabels: Record<string, string> = {
+  weak_crypto: '弱密码算法', hardcoded_secret: '硬编码凭据',
+  insecure_configuration: '不安全配置', dangerous_api: '危险 API',
+  command_injection: '命令注入候选', sql_injection: 'SQL 注入候选',
+  deserialization: '反序列化风险',
   mock_standard: '规范检查演示', mock_finding: '漏洞挖掘演示',
 }
 
@@ -91,3 +103,25 @@ export function errorMessage(error: unknown): string {
 export function formatTime(value: string | null): string {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
+
+
+export interface CodeFile {
+  id: string
+  file_path: string
+  language: string | null
+  sha256: string
+  size_bytes: number
+  line_count: number
+  parse_status: string
+  reason: string | null
+  root_type: string | null
+  named_node_count: number | null
+  parse_error_count: number
+}
+
+export const parseLabels: Record<string, string> = {
+  parsed: '已解析', syntax_error: '语法错误', timeout: '解析超时',
+  unsupported: '未支持的类型', excluded: '已排除', too_large: '超过大小限制', binary: '二进制内容',
+}
+
+export const scannerLabels = { static: '静态扫描', mock: 'Mock 演示' }

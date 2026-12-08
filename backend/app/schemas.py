@@ -3,7 +3,7 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .models import JobStatus, ReviewStatus, Severity
+from .models import JobStatus, ReviewStatus, ScannerKind, Severity
 
 T = TypeVar("T")
 
@@ -21,6 +21,7 @@ class ScanRequest(BaseModel):
     project_name: str = Field(min_length=1, max_length=120)
     standards: bool = True
     discovery: bool = True
+    scanner: ScannerKind = ScannerKind.static
 
 
 class JobView(Record):
@@ -29,7 +30,10 @@ class JobView(Record):
     progress: int
     standards: bool
     discovery: bool
+    scanner: ScannerKind
     languages: list[str]
+    technologies: list[str]
+    warnings: list[str]
     error: str | None
     created_at: datetime
     finished_at: datetime | None
@@ -43,6 +47,11 @@ class FindingView(Record):
     id: str
     job_id: str
     finding_type: str
+    engine: str
+    analysis_kind: str
+    rule_id: str | None
+    cwe: str | None
+    end_line: int | None
     severity: Severity
     confidence: float
     status: ReviewStatus
@@ -102,3 +111,31 @@ class DashboardView(BaseModel):
     severities: dict[str, int]
     finding_types: dict[str, int]
     trend: list[TrendPoint]
+
+
+class CodeFileView(Record):
+    id: str
+    file_path: str
+    language: str | None
+    sha256: str
+    size_bytes: int
+    line_count: int
+    parse_status: str
+    reason: str | None
+    root_type: str | None
+    named_node_count: int | None
+    parse_error_count: int
+
+
+class SecurityRuleView(Record):
+    id: str
+    version: str
+    title: str
+    analysis_kind: str
+    languages: list[str]
+    finding_type: str
+    severity: Severity
+    confidence: float
+    cwe: str
+    description: str
+    recommendation: str

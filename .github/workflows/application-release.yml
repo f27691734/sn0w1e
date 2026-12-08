@@ -10,6 +10,7 @@ on:
       - deploy/compose.application.yaml
       - scripts/package-application.sh
       - scripts/install-application.sh
+      - scripts/manage-deployment.sh
       - docs/application-updates.md
       - .github/workflows/application-release.yml
 
@@ -47,9 +48,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "phase1-application-${GITHUB_SHA:0:12}" \
+          gh release create "application-${GITHUB_SHA:0:12}" \
             --target "$GITHUB_SHA" \
-            --title "Phase 1 application update" \
+            --title "Application update" \
             --notes-file docs/application-updates.md \
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz" \
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz.sha256"

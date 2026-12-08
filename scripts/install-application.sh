@@ -13,9 +13,13 @@ exec 9>"$site_dir/.application-update.lock"
 flock -n 9 || { echo "Another application update is running." >&2; exit 1; }
 (cd "$release_dir" && sha256sum -c SHA256SUMS)
 
+runtime_config=${AUDIT_RUNTIME_CONFIG:-$site_dir/compose.runtime.yaml}
 compose_project=${AUDIT_COMPOSE_PROJECT:-sn0w1e}
 configure_compose() {
   compose=("$site_dir/docker-compose" --env-file "$site_dir/.env" -p "$compose_project" -f "$site_dir/compose.yaml")
+  if [[ -f "$runtime_config" ]]; then
+    compose+=(-f "$runtime_config")
+  fi
   if [[ -f "$site_dir/compose.application.yaml" ]]; then
     compose+=(-f "$site_dir/compose.application.yaml")
   fi
@@ -27,7 +31,10 @@ configure_compose
 "${compose[@]}" -f "$release_dir/compose.application.yaml" config --quiet
 backend_container=$("${compose[@]}" ps -aq backend)
 [[ -n "$backend_container" ]] || { echo "Start the existing offline deployment first." >&2; exit 1; }
-backend_image=$(docker inspect --format '{{.Image}}' "$backend_container")
+bootstrap_image=$(docker inspect --format '{{.Image}}' "$backend_container")
+backend_image=$("${compose[@]}" config --no-interpolate --format json | \
+  docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges:true \
+  -i "$bootstrap_image" python -c 'import json,sys; print(json.load(sys.stdin)["services"]["backend"]["image"])')
 runtime_requirements=$(docker run --rm --pull=never --network none --cap-drop ALL \
   --security-opt no-new-privileges:true "$backend_image" python -c \
   'import json,tomllib; p=tomllib.load(open("/app/pyproject.toml","rb"))["project"]; print(json.dumps([p.get("requires-python"),sorted(p.get("dependencies",[]))]))')
@@ -90,8 +97,17 @@ fi
 if [[ -f "$site_dir/compose.application.yaml" ]]; then
   cp "$site_dir/compose.application.yaml" "$backup_dir/compose.application.yaml"
 fi
+if [[ -f "$site_dir/compose.runtime.yaml" ]]; then
+  cp "$site_dir/compose.runtime.yaml" "$backup_dir/compose.runtime.yaml"
+fi
+if [[ -f "$runtime_config" && "$runtime_config" != "$site_dir/compose.runtime.yaml" ]]; then
+  cp "$runtime_config" "$site_dir/compose.runtime.yaml"
+fi
+runtime_config="$site_dir/compose.runtime.yaml"
 mv "$stage_dir/application" "$site_dir/application"
 cp "$release_dir/compose.application.yaml" "$site_dir/compose.application.yaml"
+cp "$release_dir/manage.sh" "$site_dir/manage.sh"
+chmod 0755 "$site_dir/manage.sh"
 configure_compose
 "${compose[@]}" config --quiet
 "${compose[@]}" up --no-deps --no-build --pull never --force-recreate -d --wait --wait-timeout 180 backend

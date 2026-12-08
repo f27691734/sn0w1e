@@ -8,7 +8,10 @@ from app.db import database_url
 def run_online():
     engine = create_engine(database_url())
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=models.Base.metadata)
+        context.configure(
+            connection=connection, target_metadata=models.Base.metadata,
+            render_as_batch=connection.dialect.name == "sqlite",
+        )
         with context.begin_transaction():
             context.run_migrations()
     engine.dispose()

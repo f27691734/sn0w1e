@@ -50,9 +50,12 @@ onMounted(async () => {
     <section class="panel">
       <div class="actions">
         <el-tag>{{ severityLabels[finding.severity] }}</el-tag>
+        <el-tag type="info">{{ finding.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</el-tag>
+        <el-tag>{{ finding.analysis_kind === 'standards' ? '安全规范检查' : '漏洞候选挖掘' }}</el-tag>
         <el-tag type="info">置信度 {{ Math.round(finding.confidence * 100) }}%</el-tag>
         <el-tag type="success">{{ reviewLabels[finding.status] }}</el-tag>
       </div>
+      <p v-if="finding.rule_id" class="location">规则 {{ finding.rule_id }} · {{ finding.cwe }}</p>
       <p>{{ finding.description }}</p>
       <h2>修复建议</h2>
       <p>{{ finding.recommendation }}</p>

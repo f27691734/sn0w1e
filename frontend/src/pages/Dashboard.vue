@@ -45,7 +45,7 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="page-header">
-    <div><h1>安全审计概览</h1><p class="subtitle">查看扫描活动和演示发现的分布。</p></div>
+    <div><h1>安全审计概览</h1><p class="subtitle">查看扫描活动和安全发现的分布。</p></div>
     <RouterLink class="el-button el-button--primary" to="/scans/new">新建扫描</RouterLink>
   </header>
   <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
@@ -54,7 +54,7 @@ onBeforeUnmount(() => {
       <div class="metric">扫描任务<strong>{{ store.statistics.jobs }}</strong></div>
       <div class="metric">已完成<strong>{{ store.statistics.job_statuses.completed ?? 0 }}</strong></div>
       <div class="metric">运行中<strong>{{ (store.statistics.job_statuses.running ?? 0) + (store.statistics.job_statuses.queued ?? 0) }}</strong></div>
-      <div class="metric">演示发现<strong>{{ store.statistics.findings }}</strong></div>
+      <div class="metric">安全发现<strong>{{ store.statistics.findings }}</strong></div>
     </section>
     <section class="panel">
       <h2>近 14 天扫描趋势（UTC）</h2>

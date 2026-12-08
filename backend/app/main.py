@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -17,11 +17,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .dashboard import dashboard
 from .db import SessionLocal, get_session
 from .findings import finding_detail, review_finding
-from .models import AuditLog, Finding, JobStatus, ReviewStatus, ScanJob, Severity
+from .models import AuditLog, CodeFile, Finding, JobStatus, ReviewStatus, ScanJob, ScannerKind, SecurityRule, Severity
 from .scans import create_scan, get_job_rows, job_row
 from .schemas import (
     DashboardView, Envelope, EventView, FindingDetail, FindingView, JobRow,
-    ReviewRequest, ReviewView, ScanRequest,
+    CodeFileView, SecurityRuleView, ReviewRequest, ReviewView, ScanRequest,
 )
 from .storage import MAX_REQUEST_BYTES, MAX_UPLOAD_BYTES, LocalStorage, UploadError, get_storage
 from .worker import enqueue_scan
@@ -81,7 +81,7 @@ class RequestGuardMiddleware:
         await self.app(scope, bounded_receive, send)
 
 
-app = FastAPI(title="AI Security Audit Platform", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="AI Security Audit Platform", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(RequestGuardMiddleware)
 
 
@@ -114,12 +114,13 @@ def submit_scan(
     project_name: Annotated[str, Form(max_length=120)],
     standards: Annotated[bool, Form()] = True,
     discovery: Annotated[bool, Form()] = True,
+    scanner: Annotated[ScannerKind, Form()] = ScannerKind.static,
 ) -> Envelope[JobRow]:
     if not archive.filename or not archive.filename.lower().endswith(".zip"):
         raise HTTPException(422, "A .zip file is required.")
     if not project_name.strip() or any(ord(char) < 32 for char in project_name):
         raise HTTPException(422, "A valid project name is required.")
-    request = ScanRequest(project_name=project_name, standards=standards, discovery=discovery)
+    request = ScanRequest(project_name=project_name, standards=standards, discovery=discovery, scanner=scanner)
     if archive.size is not None and archive.size > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "ZIP exceeds 32 MiB.")
     try:
@@ -203,12 +204,15 @@ def list_findings(
     session: Db, limit: PageSize = 50, offset: PageOffset = 0,
     job_id: UUID | None = None, severity: Severity | None = None, status: ReviewStatus | None = None,
     finding_type: Annotated[str | None, Query(max_length=64)] = None,
+    engine: Annotated[str | None, Query(pattern="^(mock|semgrep)$")] = None,
+    analysis_kind: Annotated[str | None, Query(pattern="^(standards|discovery)$")] = None,
     q: Annotated[str | None, Query(max_length=120)] = None,
 ) -> Envelope[list[FindingView]]:
     query = select(Finding).order_by(Finding.created_at.desc(), Finding.id).offset(offset).limit(limit)
     for column, value in (
         (Finding.job_id, str(job_id) if job_id else None),
         (Finding.severity, severity), (Finding.status, status), (Finding.finding_type, finding_type),
+        (Finding.engine, engine), (Finding.analysis_kind, analysis_kind),
     ):
         if value is not None:
             query = query.where(column == value)
@@ -238,3 +242,29 @@ def submit_review(finding_id: UUID, request: ReviewRequest, session: Db) -> Enve
 @app.get(f"{API}/dashboard")
 def get_dashboard(session: Db) -> Envelope[DashboardView]:
     return Envelope(data=dashboard(session))
+
+
+@app.get(f"{API}/scans/{{job_id}}/files")
+def list_code_files(
+    job_id: UUID, session: Db, limit: PageSize = 50, offset: PageOffset = 0,
+    language: Literal["Python", "Java", "C", "C++", "Go"] | None = None,
+    parse_status: Literal["parsed", "syntax_error", "timeout", "unsupported", "excluded", "too_large", "binary"] | None = None,
+) -> Envelope[list[CodeFileView]]:
+    job = session.get(ScanJob, str(job_id))
+    if job is None:
+        raise HTTPException(404, "Scan not found.")
+    query = select(CodeFile).where(CodeFile.snapshot_id == job.snapshot_id).order_by(CodeFile.file_path)
+    if language is not None:
+        query = query.where(CodeFile.language == language)
+    if parse_status is not None:
+        query = query.where(CodeFile.parse_status == parse_status)
+    return Envelope(data=[
+        CodeFileView.model_validate(item) for item in session.scalars(query.offset(offset).limit(limit))
+    ])
+
+
+@app.get(f"{API}/rules")
+def list_rules(session: Db) -> Envelope[list[SecurityRuleView]]:
+    return Envelope(data=[
+        SecurityRuleView.model_validate(item) for item in session.scalars(select(SecurityRule).order_by(SecurityRule.id))
+    ])

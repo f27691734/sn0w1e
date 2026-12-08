@@ -1,6 +1,10 @@
 # AI Security Audit Platform
 
-内部代码安全审计平台。当前版本支持 ZIP 上传、Celery 异步演示扫描、SSE 扫描日志、代码证据、人工审核和 Dashboard。Mock Scanner 根据显式演示标记产生发现，用于验证业务流程。
+内部代码安全审计平台。Phase 2 支持 ZIP 上传、五语言 Tree-sitter 解析、Semgrep 本地规则扫描、文件索引、SSE 日志、代码证据、人工审核和 Dashboard。保留 Mock Scanner 用于演示回归。
+
+## 从 Phase 1 升级到 Phase 2
+
+本次新增 Semgrep 和 Tree-sitter 运行依赖，已有内网部署先安装一次运行升级包，其中包含新镜像和配套应用包。[Phase 2 升级教程](docs/phase2.md)
 
 ## 应用更新
 
@@ -70,25 +74,27 @@ docker compose ps
 
 在运行 Docker 的本机打开 **http://127.0.0.1:8089**。也可在浏览器打开 `http://127.0.0.1:8089/api/v1/health`，预期返回 `{"data":{"status":"ok"}}`。如果改了 `AUDIT_PORT`，两处地址都要换成新端口。
 
-Phase 1 没有登录账号。Compose 默认只向宿主机环回地址发布 Nginx 端口，PostgreSQL 和 Redis 在容器内部网络中运行。接入共享网络前，需要另行配置 TLS 和访问控制。
+当前版本没有登录账号。Compose 默认只向宿主机环回地址发布 Nginx 端口，PostgreSQL 和 Redis 在容器内部网络中运行。接入共享网络前，需要另行配置 TLS 和访问控制。
 
 ## 用一个 ZIP 验证扫描流程
 
 在任意目录新建 `demo.py`，内容如下：
 
 ```python
-# AUDIT_MOCK_STANDARD
-# AUDIT_MOCK_FINDING
+import hashlib
+
+def digest(data):
+    return hashlib.md5(data).hexdigest()
 ```
 
 将它压缩为普通 ZIP。可使用系统的压缩功能，PowerShell 可执行 `Compress-Archive -Path demo.py -DestinationPath audit-demo.zip`。
 
-1. 在「新建扫描」填写项目名称，上传 ZIP，保持两个扫描选项打开并提交。
-2. 在任务详情等待「已完成」，检查语言为 Python，扫描日志显示两条演示发现。
-3. 打开任一发现，查看文件行号和代码证据，提交「确认发现」或「标记误报」。审核历史会显示备注。
+1. 在「新建扫描」填写项目名称，上传 ZIP，选择静态扫描，保持两个扫描选项打开并提交。
+2. 在任务详情等待「已完成」，检查语言为 Python，文件索引显示已解析。
+3. 点击「查看发现」，打开弱摘要算法发现，查看文件行号和代码证据，提交「确认发现」或「标记误报」。审核历史会显示备注。
 4. 返回 Dashboard 检查任务与发现统计。
 
-普通项目没有演示标记时会产生零条发现。上传上限为 32 MiB，最多 5,000 个成员，声明的解压总大小上限为 128 MiB。超过 2 MiB 的单个源文件会被跳过并记录事件。
+静态扫描按服务器内置规则分析代码。要验证 Mock 模式，可在扫描引擎中选择 Mock 演示，并在源文件注释中加入 `AUDIT_MOCK_STANDARD` 或 `AUDIT_MOCK_FINDING`。上传上限为 32 MiB，最多 5,000 个成员，声明的解压总大小上限为 128 MiB。超过 2 MiB 的单个源文件会被跳过并记录事件。
 
 ## 日常操作与排错
 
@@ -108,7 +114,7 @@ Phase 1 没有登录账号。Compose 默认只向宿主机环回地址发布 Ngi
 
 仅在宿主机直接运行开发命令时，额外安装 **Python 3.12（含 pip 和 venv）** 与 **Node.js 24（含 npm）**。后端测试使用 SQLite 和临时存储。
 
-在仓库根目录执行以下命令。Windows 将 Python 命令中的 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`，必要时用 `py -3.12` 代替 `python3`。
+在仓库根目录执行以下命令。Phase 2 后端依赖 Semgrep 和 Unix 资源限制，Windows 开发请使用 WSL 2 或 Docker 的 Linux 环境。前端可在安装 Node.js 24 的本机构建。
 
 ```sh
 cd backend

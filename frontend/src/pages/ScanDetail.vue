@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { errorMessage, formatTime, get, jobLabels, type Job, type ScanEvent } from '../api'
+import CodeFiles from '../components/CodeFiles.vue'
+import { errorMessage, formatTime, get, jobLabels, scannerLabels, type Job, type ScanEvent } from '../api'
 
 const id = String(useRoute().params.id)
 const scan = ref<Job>()
@@ -58,10 +59,14 @@ onBeforeUnmount(() => {
     <section class="panel">
       <h2>扫描进度 <el-tag>{{ jobLabels[scan.status] }}</el-tag></h2>
       <el-progress :percentage="scan.progress" :status="scan.status === 'failed' ? 'exception' : undefined" />
+      <p>扫描引擎 {{ scannerLabels[scan.scanner] }}</p>
       <p>识别语言 {{ scan.languages.join('、') || '—' }}</p>
+      <p v-if="scan.technologies.length">识别技术栈 {{ scan.technologies.join('、') }}</p>
       <p>开始于 {{ formatTime(scan.created_at) }} · 结束于 {{ formatTime(scan.finished_at) }}</p>
+      <el-alert v-for="warning in scan.warnings" :key="warning" class="error" :title="warning" type="warning" :closable="false" />
       <el-alert v-if="scan.error" :title="scan.error" type="error" :closable="false" />
     </section>
+    <CodeFiles v-if="scan.scanner === 'static'" :job-id="scan.id" :status="scan.status" />
     <section class="panel">
       <h2>扫描日志</h2>
       <el-alert v-if="streamError" class="error" title="实时日志暂时断开，正在重连。" type="warning" :closable="false" />

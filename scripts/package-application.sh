@@ -18,6 +18,7 @@ tar -C "$repo_dir/backend" --exclude=__pycache__ --exclude='*.pyc' \
 cp -R "$repo_dir/frontend/dist/." "$release_dir/application/frontend/"
 cp "$repo_dir/frontend/nginx.conf" "$release_dir/application/nginx.conf"
 git -C "$repo_dir" rev-parse HEAD > "$release_dir/application/revision.txt"
+cp "$repo_dir/scripts/manage-deployment.sh" "$release_dir/manage.sh"
 cp "$repo_dir/scripts/install-application.sh" "$release_dir/install.sh"
 cp "$repo_dir/deploy/compose.application.yaml" "$release_dir/compose.application.yaml"
 cp "$repo_dir/docs/application-updates.md" "$release_dir/README.md"
@@ -28,6 +29,7 @@ chmod 0755 "$release_dir/install.sh"
   cd "$release_dir"
   find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
+chmod 0644 "$release_dir/SHA256SUMS"
 tar -C "$output_dir" -czf "$output_dir/ai-security-audit-application.tar.gz" application-update
 (
   cd "$output_dir"
