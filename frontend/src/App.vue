@@ -7,6 +7,7 @@ const links = [
   { path: '/scans/new', label: '新建扫描', icon: '+' },
   { path: '/scans', label: '扫描任务', icon: '≡' },
   { path: '/findings', label: '漏洞列表', icon: '◇' },
+  { path: '/reports', label: '报告管理', icon: '▤' },
 ]
 
 function selected(path: string) {

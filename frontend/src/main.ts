@@ -18,6 +18,8 @@ const router = createRouter({
     { path: '/scans/:id', component: () => import('./pages/ScanDetail.vue') },
     { path: '/findings', component: () => import('./pages/Findings.vue') },
     { path: '/findings/:id', component: () => import('./pages/FindingDetail.vue') },
+    { path: '/reports', component: () => import('./pages/Reports.vue') },
+    { path: '/reports/:id', component: () => import('./pages/ReportDetail.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

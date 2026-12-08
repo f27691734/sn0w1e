@@ -9,6 +9,7 @@ x-app: &app
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     CELERY_BROKER_URL: redis://redis:6379/0
     AUDIT_STORAGE_ROOT: /data/uploads
+    AUDIT_REPORT_ROOT: /data/reports
     AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
     AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
     AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
@@ -49,6 +50,7 @@ services:
     command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     volumes:
       - uploads:/data/uploads
+      - reports:/data/reports:ro
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -61,9 +63,10 @@ services:
 
   scanner-worker:
     <<: *app
-    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "scanner", "--concurrency=1", "--loglevel=INFO", "--hostname=scanner@%h"]
+    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "scanner,reports", "--concurrency=1", "--loglevel=INFO", "--hostname=scanner@%h"]
     volumes:
       - uploads:/data/uploads:ro
+      - reports:/data/reports
     depends_on:
       backend: {condition: service_healthy}
     mem_limit: 1g
@@ -117,6 +120,7 @@ volumes:
   postgres-data:
   redis-data:
   uploads:
+  reports:
 
 networks:
   web:

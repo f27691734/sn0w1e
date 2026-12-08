@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_session
 from ..llm.config import settings
-from ..models import AgentAssessment, AgentEvent, AgentRun, Finding, ScanJob
+from ..models import AgentAssessment, AgentEvent, AgentRun, Finding, Report, ScanJob
 from ..schemas import Envelope
 from .schemas import AgentEventView, AssessmentView, RunView, StartAudit
 from .service import expire_stale
@@ -39,6 +39,10 @@ def start(job_id: UUID, request: StartAudit, session: Db) -> Envelope[RunView]:
         raise HTTPException(422, "The selected analysis mode was disabled for this scan.")
     if not job.standards and not job.discovery:
         raise HTTPException(422, "No analysis mode is enabled.")
+    from ..reports.api import expire_reports
+    expire_reports(session, job.id)
+    if session.scalar(select(Report.id).where(Report.active_key == job.id)):
+        raise HTTPException(409, "Wait until the active report has completed before starting AI audit.")
     expire_stale(session, job.id)
     if session.scalar(select(AgentRun.id).where(AgentRun.active_key == job.id)):
         raise HTTPException(409, "An AI audit is already queued or running for this scan.")
@@ -56,7 +60,7 @@ def start(job_id: UUID, request: StartAudit, session: Db) -> Envelope[RunView]:
         enqueue_audit(run.id)
     except Exception:
         # Use this request's session to keep dispatch failure observable without exposing broker errors.
-        session.refresh(run)
+        run = session.scalar(select(AgentRun).where(AgentRun.id == run.id).with_for_update().execution_options(populate_existing=True))
         if run.status == "queued":
             from ..models import utcnow
             run.status, run.active_key, run.finished_at = "failed", None, utcnow()

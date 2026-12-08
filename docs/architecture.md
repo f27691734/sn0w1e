@@ -16,7 +16,7 @@
 
 任务状态为 `queued → running → completed/failed`。发布失败时记录失败并保留任务。Worker 使用数据库行锁协调重复投递，发现和完成状态同事务提交。ZIP 只在 Worker 中按成员读取，路径仅作为证据标识。API 和 Worker 不运行上传内容。开发版默认仅在宿主机环回地址发布前端端口。
 
-Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，Phase 3 已加入 CodeSymbol、CodeRelation 和 DataFlow，Phase 4 已加入 AgentRun、AgentAssessment 和 AgentEvent。Report 随报告模块加入。严重程度、置信度和审核状态分别保存。
+Project、RepositorySnapshot、ScanJob、Finding、FindingEvidence、FindingReview 和 AuditLog 支持 Phase 1。Phase 2 已加入 CodeFile 和 SecurityRule，Phase 3 已加入 CodeSymbol、CodeRelation 和 DataFlow，Phase 4 已加入 AgentRun、AgentAssessment 和 AgentEvent。Phase 5 已加入 Report、独立报告存储与 reports 队列。严重程度、置信度和审核状态分别保存。
 
 ## 分析与报告实体
 
@@ -61,3 +61,18 @@ context.service 从图关系选择代码范围，并读取上传快照校验摘�
 ## Phase 4 AI 调查
 
 API 在已完成的静态扫描上创建 AgentRun，Celery agent 队列由独立 Agent Worker 执行。LLM Adapter 隔离 Mock 与 OpenAI 兼容协议，LangGraph 编排模型、只读上下文工具与输出校验。Security Skills 来自本地版本化模块。AgentAssessment 独立保存模型判断和证据，人工审核状态保持独立；只有程序确认关联完整的数据流可以生成待审核 AI 发现。模型网络仅连接 Agent Worker，上传卷只读，运行日志记录工具与模型执行状态。[模型配置和部署](phase4.md)。
+
+## Phase 5 报告与质量
+
+```mermaid
+flowchart LR
+    API[报告 API] --> Queue[Celery reports 队列]
+    Queue --> Snapshot[一致性数据快照]
+    Snapshot --> Render[HTML PDF JSON SARIF 渲染]
+    Render --> Storage[报告卷与 SHA256]
+    Storage --> View[预览与下载 API]
+```
+
+reports.snapshot 在 PostgreSQL REPEATABLE READ 下读取扫描、发现、审核与 AI 结果。reports.render 和 reports.sarif 使用同一快照生成产物，reports.storage 完成目录级发布与下载校验。Scanner Worker 消费 reports 队列并拥有报告卷写权限，API 只读报告卷。Report 独立记录状态、筛选、快照摘要、产物摘要与质量指标。原始仓库只作为数据读取，报告不调用 LLM。
+
+质量样本与回归脚本位于 quality 和 scripts，包含五语言规则正负例、跨文件依赖正例和覆盖赋值负例。企业误报率需要真实标注样本，人工已审核误报占比与合成样本指标分开呈现。[报告与质量验证说明](phase5.md)。

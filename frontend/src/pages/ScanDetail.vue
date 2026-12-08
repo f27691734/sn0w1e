@@ -55,6 +55,7 @@ onBeforeUnmount(() => {
     <RouterLink v-if="scan" class="el-button el-button--primary" :to="{ path: '/findings', query: { job: scan.id } }">
       查看发现
     </RouterLink>
+    <RouterLink v-if="scan?.status === 'completed'" class="el-button" :to="{ path: '/reports', query: { job: scan.id } }">生成报告</RouterLink>
   </header>
   <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
   <template v-if="scan">

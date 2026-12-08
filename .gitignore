@@ -10,3 +10,4 @@ node_modules/
 dist/
 *.egg-info/
 local-uploads/
+local-reports/

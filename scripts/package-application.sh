@@ -23,6 +23,7 @@ cp "$repo_dir/scripts/install-application.sh" "$release_dir/install.sh"
 cp "$repo_dir/deploy/compose.application.yaml" "$release_dir/compose.application.yaml"
 cp "$repo_dir/docs/application-updates.md" "$release_dir/README.md"
 cp "$repo_dir/docs/phase4.md" "$release_dir/PHASE4.md"
+cp "$repo_dir/docs/phase5.md" "$release_dir/PHASE5.md"
 find "$release_dir" -type d -exec chmod 0755 {} +
 find "$release_dir" -type f -exec chmod 0644 {} +
 chmod 0755 "$release_dir/install.sh"

@@ -1,0 +1,230 @@
+{
+  "schema_version": 1,
+  "scope": "Synthetic rule-candidate and bounded data-dependency regression fixtures; not enterprise vulnerability ground truth.",
+  "rule_cases": [
+    {
+      "id": "python-positive",
+      "language": "Python",
+      "files": {
+        "demo.py": "import hashlib\nhashlib.md5(b\"data\")\n"
+      },
+      "expected": [
+        {
+          "rule_id": "python-weak-hash",
+          "file_path": "demo.py",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "id": "python-negative",
+      "language": "Python",
+      "files": {
+        "demo.py": "import hashlib\nhashlib.sha256(b\"data\")\n"
+      },
+      "expected": []
+    },
+    {
+      "id": "java-positive",
+      "language": "Java",
+      "files": {
+        "Demo.java": "import java.security.MessageDigest;\nclass Demo { void run() throws Exception { MessageDigest.getInstance(\"MD5\"); } }\n"
+      },
+      "expected": [
+        {
+          "rule_id": "java-weak-hash",
+          "file_path": "Demo.java",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "id": "java-negative",
+      "language": "Java",
+      "files": {
+        "Demo.java": "import java.security.MessageDigest;\nclass Demo { void run() throws Exception { MessageDigest.getInstance(\"SHA-256\"); } }\n"
+      },
+      "expected": []
+    },
+    {
+      "id": "go-positive",
+      "language": "Go",
+      "files": {
+        "demo.go": "package demo\nimport \"crypto/tls\"\nfunc run() { _ = &tls.Config{InsecureSkipVerify: true} }\n"
+      },
+      "expected": [
+        {
+          "rule_id": "go-insecure-tls",
+          "file_path": "demo.go",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "go-negative",
+      "language": "Go",
+      "files": {
+        "demo.go": "package demo\nimport \"crypto/tls\"\nfunc run() { _ = &tls.Config{InsecureSkipVerify: false} }\n"
+      },
+      "expected": []
+    },
+    {
+      "id": "c-positive",
+      "language": "C",
+      "files": {
+        "demo.c": "#include <string.h>\nvoid run(char *d, char *s) { strcpy(d,s); }\n"
+      },
+      "expected": [
+        {
+          "rule_id": "c-unsafe-copy",
+          "file_path": "demo.c",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "id": "c-negative",
+      "language": "C",
+      "files": {
+        "demo.c": "#include <stdio.h>\nvoid run(char *s) { char d[32]; snprintf(d, sizeof(d), \"%s\", s); }\n"
+      },
+      "expected": []
+    },
+    {
+      "id": "cpp-positive",
+      "language": "C++",
+      "files": {
+        "demo.cpp": "#include <cstring>\nvoid run(char *d, char *s) { strcpy(d,s); }\n"
+      },
+      "expected": [
+        {
+          "rule_id": "c-unsafe-copy",
+          "file_path": "demo.cpp",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "id": "cpp-negative",
+      "language": "C++",
+      "files": {
+        "demo.cpp": "#include <string>\nvoid run(std::string s) { std::string d = s; }\n"
+      },
+      "expected": []
+    }
+  ],
+  "flow_cases": [
+    {
+      "id": "Python-cross-file-positive",
+      "language": "Python",
+      "files": {
+        "api.py": "from runner import execute\nfrom flask import request\ndef handle():\n command = request.args.get(\"cmd\")\n return execute(command)\n",
+        "runner.py": "import subprocess\ndef execute(command):\n subprocess.run(command, shell=True)\n"
+      },
+      "expected_flows": 1,
+      "source_file": "api.py",
+      "sink_file": "runner.py"
+    },
+    {
+      "id": "Python-overwrite-negative",
+      "language": "Python",
+      "files": {
+        "api.py": "from runner import execute\nfrom flask import request\ndef handle():\n command = request.args.get(\"cmd\")\n command = \"fixed\"\n return execute(command)\n",
+        "runner.py": "import subprocess\ndef execute(command):\n subprocess.run(command, shell=True)\n"
+      },
+      "expected_flows": 0,
+      "source_file": "api.py",
+      "sink_file": "runner.py"
+    },
+    {
+      "id": "Java-cross-file-positive",
+      "language": "Java",
+      "files": {
+        "app/Api.java": "package app; import javax.servlet.http.HttpServletRequest; class Api { String handle(HttpServletRequest req) throws Exception { String cmd = req.getParameter(\"cmd\"); return Runner.execute(cmd); } }",
+        "app/Runner.java": "package app; class Runner { static String execute(String cmd) throws Exception { Runtime.getRuntime().exec(cmd); return cmd; } }"
+      },
+      "expected_flows": 1,
+      "source_file": "app/Api.java",
+      "sink_file": "app/Runner.java"
+    },
+    {
+      "id": "Java-overwrite-negative",
+      "language": "Java",
+      "files": {
+        "app/Api.java": "package app; import javax.servlet.http.HttpServletRequest; class Api { String handle(HttpServletRequest req) throws Exception { String cmd = req.getParameter(\"cmd\"); cmd = \"fixed\"; return Runner.execute(cmd); } }",
+        "app/Runner.java": "package app; class Runner { static String execute(String cmd) throws Exception { Runtime.getRuntime().exec(cmd); return cmd; } }"
+      },
+      "expected_flows": 0,
+      "source_file": "app/Api.java",
+      "sink_file": "app/Runner.java"
+    },
+    {
+      "id": "Go-cross-file-positive",
+      "language": "Go",
+      "files": {
+        "go.mod": "module example/app\n",
+        "api/api.go": "package api\nimport (\"net/http\"; \"example/app/runner\")\nfunc Handle(req *http.Request) { command := req.FormValue(\"cmd\"); runner.Execute(command) }",
+        "runner/runner.go": "package runner\nimport \"os/exec\"\nfunc Execute(command string) { exec.Command(\"sh\", \"-c\", command) }"
+      },
+      "expected_flows": 1,
+      "source_file": "api/api.go",
+      "sink_file": "runner/runner.go"
+    },
+    {
+      "id": "Go-overwrite-negative",
+      "language": "Go",
+      "files": {
+        "go.mod": "module example/app\n",
+        "api/api.go": "package api\nimport (\"net/http\"; \"example/app/runner\")\nfunc Handle(req *http.Request) { command := req.FormValue(\"cmd\"); command = \"fixed\"; runner.Execute(command) }",
+        "runner/runner.go": "package runner\nimport \"os/exec\"\nfunc Execute(command string) { exec.Command(\"sh\", \"-c\", command) }"
+      },
+      "expected_flows": 0,
+      "source_file": "api/api.go",
+      "sink_file": "runner/runner.go"
+    },
+    {
+      "id": "C-cross-file-positive",
+      "language": "C",
+      "files": {
+        "api.c": "#include <stdlib.h>\nvoid execute(char *cmd); void handle() { char *cmd = getenv(\"COMMAND\"); execute(cmd); }",
+        "runner.c": "#include <stdlib.h>\nvoid execute(char *cmd) { system(cmd); }"
+      },
+      "expected_flows": 1,
+      "source_file": "api.c",
+      "sink_file": "runner.c"
+    },
+    {
+      "id": "C-overwrite-negative",
+      "language": "C",
+      "files": {
+        "api.c": "#include <stdlib.h>\nvoid execute(char *cmd); void handle() { char *cmd = getenv(\"COMMAND\"); cmd = \"fixed\"; execute(cmd); }",
+        "runner.c": "#include <stdlib.h>\nvoid execute(char *cmd) { system(cmd); }"
+      },
+      "expected_flows": 0,
+      "source_file": "api.c",
+      "sink_file": "runner.c"
+    },
+    {
+      "id": "C++-cross-file-positive",
+      "language": "C++",
+      "files": {
+        "api.cpp": "#include <cstdlib>\nnamespace app { void execute(char *cmd); void handle() { auto cmd = std::getenv(\"COMMAND\"); execute(cmd); } }",
+        "runner.cpp": "#include <cstdlib>\nnamespace app { void execute(char *cmd) { system(cmd); } }"
+      },
+      "expected_flows": 1,
+      "source_file": "api.cpp",
+      "sink_file": "runner.cpp"
+    },
+    {
+      "id": "C++-overwrite-negative",
+      "language": "C++",
+      "files": {
+        "api.cpp": "#include <cstdlib>\nnamespace app { void execute(char *cmd); void handle() { auto cmd = std::getenv(\"COMMAND\"); cmd = \"fixed\"; execute(cmd); } }",
+        "runner.cpp": "#include <cstdlib>\nnamespace app { void execute(char *cmd) { system(cmd); } }"
+      },
+      "expected_flows": 0,
+      "source_file": "api.cpp",
+      "sink_file": "runner.cpp"
+    }
+  ]
+}

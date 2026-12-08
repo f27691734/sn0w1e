@@ -15,7 +15,7 @@ bash update-release/application-update/install.sh "$PWD"
 
 每次更新使用新的解压目录，例如 update-release-2，便于识别版本和保留原包。安装器保留部署目录的 .env，使用已有镜像进行运行依赖检查。依赖匹配时，安装器停止应用容器，备份原应用目录，复制经过校验的新代码并重建应用容器。原来的 PostgreSQL、Redis 和数据卷继续使用，原 compose.expose.yaml 会被加载。
 
-应用包需要配套的运行依赖。Phase 4 首次升级请使用 [运行升级包](phase4.md)，其中包含 LangGraph、Semgrep、Tree-sitter 和匹配的应用包。安装器需要 Docker、包内 Compose、Bash 和 Linux 常用的 flock 等工具。前端默认通过 0.0.0.0:8089 提供访问，可在部署目录 .env 设置 AUDIT_BIND_ADDRESS 和 AUDIT_PORT。已有 compose.expose.yaml 的端口配置具有更高优先级。
+应用包需要配套的运行依赖。Phase 5 首次升级请使用 [运行升级包](phase5.md)，其中包含 PDF 生成依赖、字体、LangGraph、Semgrep、Tree-sitter 和匹配的应用包。安装器需要 Docker、包内 Compose、Bash 和 Linux 常用的 flock 等工具。前端默认通过 0.0.0.0:8089 提供访问，可在部署目录 .env 设置 AUDIT_BIND_ADDRESS 和 AUDIT_PORT。已有 compose.expose.yaml 的端口配置具有更高优先级。
 
 ## 后续应用更新
 

@@ -1,6 +1,10 @@
 # AI Security Audit Platform
 
-内部代码安全审计平台。Phase 4 支持 ZIP 上传、五语言静态扫描、仓库上下文引擎、LangGraph AI 调查、OpenAI 兼容模型、结构化证据、人工审核和 Dashboard。保留 Mock Scanner 与 Mock LLM 用于演示回归。
+内部代码安全审计平台。Phase 5 支持五语言静态扫描、仓库上下文引擎、OpenAI 兼容 AI 调查、人工审核、Dashboard，以及 HTML/PDF/JSON/SARIF 报告。保留 Mock Scanner 与 Mock LLM。
+
+## Phase 5 报告与质量验证
+
+新增报告管理和四格式导出。首次升级使用包含 ReportLab 与嵌入中文字体的运行升级包，已包含配套应用。保留 Phase 4 模型配置。[Phase 5 升级、报告和质量回归教程](docs/phase5.md)
 
 ## Phase 4 AI 审计与模型配置
 

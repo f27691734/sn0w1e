@@ -228,3 +228,13 @@ def test_openai_timeout_has_no_mock_fallback():
     with pytest.raises(LLMError) as error:
         adapter.complete([], [])
     assert "private URL" not in str(error.value)
+
+
+def test_dispatch_ack_failure_preserves_completed_audit(ready, monkeypatch):
+    client, storage, factory, job, _ = ready
+    def accepted_but_ack_failed(identifier):
+        run_audit(identifier, storage, factory)
+        raise ConnectionError("broker acknowledgement lost")
+    monkeypatch.setattr(agent_api, "enqueue_audit", accepted_but_ack_failed)
+    response = client.post(f"/api/v1/scans/{job}/agent-runs", json={})
+    assert response.status_code == 202 and response.json()["data"]["status"] == "completed"

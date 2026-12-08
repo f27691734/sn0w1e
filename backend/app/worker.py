@@ -21,7 +21,7 @@ from .storage import LocalStorage, get_storage
 logger = logging.getLogger(__name__)
 celery = Celery("audit", broker=os.getenv("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0"))
 celery.conf.update(
-    imports=("app.agent.worker",),
+    imports=("app.agent.worker", "app.reports.worker"),
     accept_content=["json"],
     task_serializer="json",
     task_ignore_result=True,

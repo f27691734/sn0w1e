@@ -1,14 +1,21 @@
 services:
   backend:
     environment:
+      AUDIT_REPORT_ROOT: /data/reports
       AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
       AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
     volumes:
       - ./application/backend:/app:ro
+      - reports:/data/reports:ro
   scanner-worker:
+    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "scanner,reports", "--concurrency=1", "--loglevel=INFO", "--hostname=scanner@%h"]
+    environment:
+      AUDIT_REPORT_ROOT: /data/reports
+      AUDIT_PDF_FONT: ${AUDIT_PDF_FONT:-}
     volumes:
       - ./application/backend:/app:ro
+      - reports:/data/reports
   agent-worker:
     environment:
       AUDIT_STORAGE_ROOT: /data/uploads
@@ -37,3 +44,6 @@ services:
 
 networks:
   agent-egress:
+
+volumes:
+  reports:

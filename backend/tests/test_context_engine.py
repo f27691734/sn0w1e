@@ -268,3 +268,22 @@ def test_finding_column_selects_correct_method_on_single_line(workflow):
     assert "unsafe" in snippet["qualified_name"]
     assert snippet["content"].startswith("void unsafe")
     assert source.encode()[snippet["start_byte"]:snippet["end_byte"]].decode() == snippet["content"]
+
+
+def test_context_headers_preserve_imports_without_unrelated_function_bodies(workflow):
+    client, storage, factory, _ = workflow
+    with factory.begin() as session:
+        session.add_all(SecurityRule(**item) for item in rule_records())
+    source = ('import os\ndef unrelated():\n return "NOISE_FUNCTION_SENTINEL"\n'
+              'class Service:\n def unused(self):\n  return "NOISE_METHOD_SENTINEL"\n'
+              ' def run(self):\n  os.system(input())\n')
+    key = upload(client, archive_bytes([("service.py", source)]), scanner="static").json()["data"]["id"]
+    run_scan(key, storage, factory)
+    symbols = client.get(f"/api/v1/scans/{key}/symbols", params={"q": "Service.run"}).json()["data"]
+    response = client.post(f"/api/v1/scans/{key}/context", json={"seed_symbol_ids": [symbols[0]["id"]], "depth": 0})
+    result = response.json()["data"]
+    assert "import os" in result["text"] and "class Service" in result["text"]
+    assert "NOISE_FUNCTION_SENTINEL" not in result["text"] and "NOISE_METHOD_SENTINEL" not in result["text"]
+    assert result["estimated_tokens"] <= result["token_budget"]
+    for snippet in result["snippets"]:
+        assert source.encode()[snippet["start_byte"]:snippet["end_byte"]].decode() == snippet["content"]

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "scope": "Owned synthetic fixtures in a running PostgreSQL/Redis/Celery deployment",
+  "passed": true,
+  "scan_jobs": 4,
+  "reports": 4,
+  "overlapping_scan_pairs": 3,
+  "duplicate_scan_dispatches": 4,
+  "cross_job_isolation": true,
+  "jobs": [
+    {
+      "job_id": "1cd6e9cf-9fa1-44f6-ae9a-cb42c9100a72",
+      "file_path": "src/quality_job_0.py",
+      "started_at": "2026-12-08T15:54:27.365510Z",
+      "finished_at": "2026-12-08T15:54:30.911264Z",
+      "finding_ids": [
+        "28df102e-0447-4a77-b3d1-646921d16c74"
+      ],
+      "report_id": "2e0fee33-36e6-4c12-9e64-04697ced1a14"
+    },
+    {
+      "job_id": "8f9cb86e-23d5-47da-873a-cdf6f4610db5",
+      "file_path": "src/quality_job_1.py",
+      "started_at": "2026-12-08T15:54:27.326548Z",
+      "finished_at": "2026-12-08T15:54:31.049328Z",
+      "finding_ids": [
+        "8c077248-3035-4ad0-9eda-60d0739d5792"
+      ],
+      "report_id": "8ee1da5d-e7be-492f-8576-d2eedbf7c755"
+    },
+    {
+      "job_id": "fdfb204a-79b3-4960-a3b1-f38f51042fc1",
+      "file_path": "src/quality_job_2.py",
+      "started_at": "2026-12-08T15:54:30.920036Z",
+      "finished_at": "2026-12-08T15:54:34.453240Z",
+      "finding_ids": [
+        "eb52a1d1-c319-40f3-9f89-2ea131646109"
+      ],
+      "report_id": "0056db15-2596-4165-a502-4e4afcbecd06"
+    },
+    {
+      "job_id": "f523bf12-c429-4ad5-a338-caa758b1c936",
+      "file_path": "src/quality_job_3.py",
+      "started_at": "2026-12-08T15:54:31.062457Z",
+      "finished_at": "2026-12-08T15:54:34.624314Z",
+      "finding_ids": [
+        "6f51df40-43e4-4c4b-83e8-dacc1b32f7f3"
+      ],
+      "report_id": "3ef0c688-d37e-405d-8f75-b4c5524b5274"
+    }
+  ]
+}

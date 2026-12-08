@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .context.api import router as context_router
 from .agent.api import router as agent_router
+from .reports.api import router as reports_router
 from .dashboard import dashboard
 from .db import SessionLocal, get_session
 from .findings import finding_detail, review_finding
@@ -83,10 +84,11 @@ class RequestGuardMiddleware:
         await self.app(scope, bounded_receive, send)
 
 
-app = FastAPI(title="AI Security Audit Platform", version="0.4.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="AI Security Audit Platform", version="0.5.0", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(RequestGuardMiddleware)
 app.include_router(context_router)
 app.include_router(agent_router)
+app.include_router(reports_router)
 
 
 @app.exception_handler(StarletteHTTPException)

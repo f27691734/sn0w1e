@@ -7,6 +7,7 @@ on:
     paths:
       - backend/pyproject.toml
       - backend/Dockerfile
+      - backend/fonts/**
       - scripts/package-runtime.sh
       - scripts/install-runtime.sh
       - .github/workflows/runtime-release.yml
@@ -53,6 +54,6 @@ jobs:
           gh release create "runtime-amd64-${GITHUB_SHA:0:12}" \
             --target "$GITHUB_SHA" \
             --title "Linux amd64 runtime update" \
-            --notes-file docs/phase4.md \
+            --notes-file docs/phase5.md \
             "$RUNNER_TEMP/runtime-release/ai-security-audit-runtime-amd64.tar.gz" \
             "$RUNNER_TEMP/runtime-release/ai-security-audit-runtime-amd64.tar.gz.sha256"

@@ -1,0 +1,279 @@
+{
+  "schema_version": 1,
+  "scope": "Synthetic rule-candidate and bounded data-dependency regression fixtures; not enterprise vulnerability ground truth.",
+  "suite_sha256": "26c5cd45ef1fd5fb27d98886d5c0f2335a278959af8d8e2ab68d583b87670a11",
+  "versions": {
+    "semgrep": "1.188.0",
+    "tree-sitter": "0.25.2",
+    "langgraph": "1.2.25",
+    "reportlab": "5.1.3"
+  },
+  "workers": 2,
+  "repeat": 2,
+  "duration_seconds": 33.639,
+  "stable_rule_replay": true,
+  "rule_candidate_metrics": {
+    "tp": 5,
+    "fp": 0,
+    "fn": 0,
+    "tn": 5,
+    "precision": 1.0,
+    "recall": 1.0,
+    "false_positive_rate": 0.0
+  },
+  "flow_candidate_metrics": {
+    "tp": 5,
+    "fp": 0,
+    "fn": 0,
+    "tn": 5,
+    "precision": 1.0,
+    "recall": 1.0,
+    "false_positive_rate": 0.0
+  },
+  "cross_file_call_recall": 1.0,
+  "rule_cases": [
+    {
+      "id": "python-positive",
+      "observed": [
+        [
+          "python-weak-hash",
+          "demo.py",
+          2
+        ]
+      ],
+      "expected": [
+        [
+          "python-weak-hash",
+          "demo.py",
+          2
+        ]
+      ],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": [
+        "f3d258088d77214407af334c1a1b78f4aa6270e1204df51729c270f78ca4ffb7"
+      ]
+    },
+    {
+      "id": "python-negative",
+      "observed": [],
+      "expected": [],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": []
+    },
+    {
+      "id": "java-positive",
+      "observed": [
+        [
+          "java-weak-hash",
+          "Demo.java",
+          2
+        ]
+      ],
+      "expected": [
+        [
+          "java-weak-hash",
+          "Demo.java",
+          2
+        ]
+      ],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": [
+        "2f0d7bc685be8a5e559ee742bb430ae20f16a59f6538f08fe90bcc850574aaea"
+      ]
+    },
+    {
+      "id": "java-negative",
+      "observed": [],
+      "expected": [],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": []
+    },
+    {
+      "id": "go-positive",
+      "observed": [
+        [
+          "go-insecure-tls",
+          "demo.go",
+          3
+        ]
+      ],
+      "expected": [
+        [
+          "go-insecure-tls",
+          "demo.go",
+          3
+        ]
+      ],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": [
+        "ae7ec10ceb798799d050a26ab90552d44a9486a542fb8000e79c6adf0ac89a69"
+      ]
+    },
+    {
+      "id": "go-negative",
+      "observed": [],
+      "expected": [],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": []
+    },
+    {
+      "id": "c-positive",
+      "observed": [
+        [
+          "c-unsafe-copy",
+          "demo.c",
+          2
+        ]
+      ],
+      "expected": [
+        [
+          "c-unsafe-copy",
+          "demo.c",
+          2
+        ]
+      ],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": [
+        "cd5fd5cdf61d29cfdc3494ed2f504018fed4785bc44fbf24d5b5791ad690763e"
+      ]
+    },
+    {
+      "id": "c-negative",
+      "observed": [],
+      "expected": [],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": []
+    },
+    {
+      "id": "cpp-positive",
+      "observed": [
+        [
+          "c-unsafe-copy",
+          "demo.cpp",
+          2
+        ]
+      ],
+      "expected": [
+        [
+          "c-unsafe-copy",
+          "demo.cpp",
+          2
+        ]
+      ],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": [
+        "4db6c3a726a0445304672b37fe7f0cb93ee1af7ad201bf285e6b31de27660fb1"
+      ]
+    },
+    {
+      "id": "cpp-negative",
+      "observed": [],
+      "expected": [],
+      "passed": true,
+      "warnings": [],
+      "fingerprints": []
+    }
+  ],
+  "flow_cases": [
+    {
+      "id": "Python-cross-file-positive",
+      "observed_flows": 1,
+      "expected_flows": 1,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "Python-overwrite-negative",
+      "observed_flows": 0,
+      "expected_flows": 0,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "Java-cross-file-positive",
+      "observed_flows": 1,
+      "expected_flows": 1,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "Java-overwrite-negative",
+      "observed_flows": 0,
+      "expected_flows": 0,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "Go-cross-file-positive",
+      "observed_flows": 1,
+      "expected_flows": 1,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "Go-overwrite-negative",
+      "observed_flows": 0,
+      "expected_flows": 0,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "C-cross-file-positive",
+      "observed_flows": 1,
+      "expected_flows": 1,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "C-overwrite-negative",
+      "observed_flows": 0,
+      "expected_flows": 0,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "C++-cross-file-positive",
+      "observed_flows": 1,
+      "expected_flows": 1,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    },
+    {
+      "id": "C++-overwrite-negative",
+      "observed_flows": 0,
+      "expected_flows": 0,
+      "valid_paths": true,
+      "cross_file_call_resolved": true,
+      "passed": true,
+      "warnings": []
+    }
+  ],
+  "passed": true
+}

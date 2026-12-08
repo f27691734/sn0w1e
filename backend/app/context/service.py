@@ -5,7 +5,7 @@ import zlib
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import CodeFile, CodeRelation, CodeSymbol, DataFlow, Finding, RepositorySnapshot, ScanJob
@@ -158,11 +158,14 @@ def select_context(session: Session, job: ScanJob, request: ContextRequest):
     # Class declarations and module headers follow the call graph in priority.
     parents = []
     for symbol, _, _ in selected:
-        if symbol.parent_id and symbol.parent_id not in visited and len(visited) < MAX_CONTEXT_SYMBOLS:
+        while symbol.parent_id and symbol.parent_id not in visited and len(visited) < MAX_CONTEXT_SYMBOLS:
             parent, path = require_symbol(session, job.snapshot_id, symbol.parent_id)
             visited.add(parent.id)
             if parent.id not in excluded:
                 parents.append((parent, path, "module_header" if parent.kind == "module" else "type_header"))
+            symbol = parent
+        if symbol.parent_id and symbol.parent_id not in visited:
+            truncated = True
     return Selection(selected + parents, list(selected_relations.values()), truncated), focus
 
 
@@ -281,6 +284,12 @@ def render_context(session: Session, job: ScanJob, request: ContextRequest, stor
                 raise HTTPException(409, "Symbol range does not match the indexed source.")
             selected_focus = focus[1] if focus and focus[0] == path else None
             start, end, line_limited = source_window(raw, symbol, reason, selected_focus)
+            if reason in {"module_header", "type_header"}:
+                first_child = session.scalar(select(func.min(CodeSymbol.start_byte)).where(
+                    CodeSymbol.parent_id == symbol.id, CodeSymbol.file_id == symbol.file_id,
+                    CodeSymbol.start_byte >= symbol.start_byte))
+                if first_child is not None:
+                    end = min(end, first_child)
             start, end = first_uncovered(start, end, covered.get(file.id, []))
             if start >= end:
                 continue
