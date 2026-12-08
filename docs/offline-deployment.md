@@ -63,3 +63,9 @@ ssh -L 18089:127.0.0.1:8089 用户名@内网服务器地址
 仓库的 Actions 工作流 `Build offline deployment release` 可以在 GitHub 的 Linux amd64 Runner 上构建镜像、生成并校验离线包，再将压缩包和外部 SHA256 文件发布到 Releases。修改打包脚本或工作流并推送到 main 时自动运行，也可以在 Actions 页面手动运行。
 
 在能访问 GitHub 的电脑上，从对应 Release 的 Assets 下载 `ai-security-audit-offline-linux-amd64.tar.gz` 和同名 `.sha256` 文件，再传入内网并按照本文的安装步骤操作。该工作流使用运行期间的 GitHub Token 上传附件。
+
+## 日常更新使用应用包
+
+初次离线安装完成后，可以切换到独立应用包模式。普通代码更新只需下载新的应用包，替换挂载的后端代码和前端构建产物，再重启应用容器。运行依赖或系统组件变更时更新镜像。
+
+[首次切换与应用包更新教程](https://github.com/f27691734/sn0w1e/blob/main/docs/application-updates.md)
