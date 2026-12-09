@@ -26,14 +26,23 @@ if [[ ! -e .env ]]; then
     umask 077
     set -C
     password=$(od -An -N24 -tx1 /dev/urandom | tr -d '[:space:]')
-    printf 'POSTGRES_PASSWORD=%s\nAUDIT_PORT=8089\n' "$password" > .env
+    data_suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d '[:space:]')
+    printf 'POSTGRES_PASSWORD=%s\nAUDIT_DATA_NAMESPACE=sn0w1e-%s\nAUDIT_BIND_ADDRESS=%s\nAUDIT_PORT=%s\nAUDIT_LLM_PROVIDER=mock\n' \
+      "$password" "$data_suffix" "${AUDIT_BIND_ADDRESS:-0.0.0.0}" "${AUDIT_PORT:-8089}" > .env
   )
 fi
 
-compose_project=${AUDIT_COMPOSE_PROJECT:-sn0w1e}
-compose=(./docker-compose --env-file .env -p "$compose_project" -f compose.yaml)
+if [[ ! -f verification/config.json ]]; then
+  cp verification/config.example.json verification/config.json
+  chmod 0644 verification/config.json
+fi
+if [[ ! -f verification-secrets.env ]]; then
+  (umask 077; cp verification/secrets.example.env verification-secrets.env; chmod 0600 verification-secrets.env)
+fi
+chmod 0755 manage.sh
+compose=(./manage.sh)
 "${compose[@]}" config --quiet
 gzip -dc images.tar.gz | docker load
 "${compose[@]}" up --no-build --pull never -d --wait --wait-timeout 180
 "${compose[@]}" ps
-echo "Open the Docker host's loopback address at the AUDIT_PORT configured in .env (default 8089)."
+echo "Open http://SERVER_IP:AUDIT_PORT (default 8089). Use ./manage.sh for subsequent management."

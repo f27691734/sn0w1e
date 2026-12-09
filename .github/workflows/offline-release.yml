@@ -8,6 +8,8 @@ on:
       - .github/workflows/offline-release.yml
       - scripts/package-offline.sh
       - scripts/start-offline.sh
+      - scripts/offline-config.py
+      - docs/clean-deployment.md
 
 permissions:
   contents: write
@@ -52,5 +54,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release_tag="phase1-offline-amd64-${GITHUB_SHA:0:12}"
-          gh release create "$release_tag"             --target "$GITHUB_SHA"             --title "Phase 1 Linux amd64 offline deployment"             --notes-file docs/offline-deployment.md             "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz"             "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz.sha256"
+          release_tag="offline-amd64-${GITHUB_SHA:0:12}"
+          gh release create "$release_tag" \
+            --target "$GITHUB_SHA" \
+            --title "Phase 6 complete offline deployment (Linux amd64)" \
+            --notes-file docs/clean-deployment.md \
+            "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz" \
+            "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz.sha256"

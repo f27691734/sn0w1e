@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run on a connected Linux Docker host after building this checkout's images.
 set -euo pipefail
+umask 022
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 output_dir=${1:?Usage: bash scripts/package-offline.sh /absolute/path/to/new-bundle}
@@ -22,26 +23,32 @@ mkdir -p "$output_dir"
 cd "$repo_dir"
 
 # JSON is valid YAML. Preserve variable expressions and omit build definitions.
-docker compose -p "$source_project" config --no-interpolate --format json > "$output_dir/source-config.json"
-python3 - "$output_dir" "$revision" <<'PY'
-import json
+docker compose -p "$source_project" -f "$repo_dir/compose.yaml" config \
+  --no-interpolate --no-env-resolution --no-path-resolution --format json | \
+  python3 "$repo_dir/scripts/offline-config.py" "$revision" > "$output_dir/compose.yaml"
+
+# Ship application mounts from day one: later updates replace files, not images.
+bash "$repo_dir/scripts/package-application.sh" "$output_dir/.application-package"
+release_dir="$output_dir/.application-package/application-update"
+cp -R "$release_dir/application" "$output_dir/application"
+cp "$release_dir/compose.application.yaml" "$output_dir/compose.application.yaml"
+cp "$release_dir/manage.sh" "$output_dir/manage.sh"
+cp -R "$release_dir/verification" "$output_dir/verification"
+cp "$release_dir/PHASE4.md" "$release_dir/PHASE5.md" "$release_dir/PHASE6.md" "$output_dir/"
+python3 - "$output_dir" <<'PY'
 from pathlib import Path
 import sys
-
-directory, revision = Path(sys.argv[1]), sys.argv[2]
-config = json.loads((directory / "source-config.json").read_text())
-config.pop("name", None)
-for resources in ("volumes", "networks"):
-    for resource in config.get(resources, {}).values():
-        resource.pop("name", None)
-for name, service in config["services"].items():
-    service.pop("build", None)
-    role = name if name in {"frontend", "postgres", "redis"} else "backend"
-    service["image"] = f"ai-security-audit-{role}:offline-{revision}"
-    service["pull_policy"] = "never"
-(directory / "compose.yaml").write_text(json.dumps(config, indent=2) + "\n")
-(directory / "source-config.json").unlink()
+for guide in Path(sys.argv[1]).glob("PHASE*.md"):
+    guide.write_text(guide.read_text().replace(
+        "/data_disk/w00918904/sn0w1e/ai-security-audit-offline", "/data_disk/w00918904/sn0w1e"))
 PY
+cat > "$output_dir/compose.verification-runtime.yaml" <<YAML
+services:
+  verification-worker:
+    image: ai-security-audit-backend:offline-$revision
+    pull_policy: never
+YAML
+rm -rf -- "$output_dir/.application-package"
 
 for role in backend frontend postgres redis; do
   case "$role" in
@@ -70,15 +77,19 @@ curl -fL --retry 3 "$compose_url/checksums.txt" -o "$output_dir/compose-upstream
 printf '%s\n' "$image_arch" > "$output_dir/architecture.txt"
 printf '%s\n' "$revision" > "$output_dir/revision.txt"
 cp "$repo_dir/scripts/start-offline.sh" "$output_dir/start.sh"
-cp "$repo_dir/docs/offline-deployment.md" "$output_dir/README.md"
+chmod 0755 "$output_dir/start.sh" "$output_dir/manage.sh"
+cp "$repo_dir/docs/clean-deployment.md" "$output_dir/README.md"
 cp "$repo_dir/.env.example" "$output_dir/.env.example"
 docker save \
   "ai-security-audit-backend:offline-$revision" \
   "ai-security-audit-frontend:offline-$revision" \
   "ai-security-audit-postgres:offline-$revision" \
   "ai-security-audit-redis:offline-$revision" | gzip > "$output_dir/images.tar.gz"
+find "$output_dir" -type d -exec chmod 0755 {} +
+find "$output_dir" -type f -exec chmod 0644 {} +
+chmod 0755 "$output_dir/docker-compose" "$output_dir/start.sh" "$output_dir/manage.sh"
 (
   cd "$output_dir"
-  sha256sum compose.yaml docker-compose architecture.txt revision.txt start.sh README.md .env.example images.tar.gz compose-upstream-checksums.txt > SHA256SUMS
+  find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
 echo "Offline bundle prepared at $output_dir"
