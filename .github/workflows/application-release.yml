@@ -12,6 +12,9 @@ on:
       - scripts/install-application.sh
       - scripts/manage-deployment.sh
       - scripts/verification-runtime.py
+      - scripts/project-storage.sh
+      - deploy/compose.storage.yaml
+      - docs/shared-host-storage.md
       - verification/**
       - docs/application-updates.md
       - docs/phase6.md
@@ -51,9 +54,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir "$RUNNER_TEMP/storage-update"
+          cp scripts/project-storage.sh "$RUNNER_TEMP/storage-update/setup.sh"
+          cp deploy/compose.storage.yaml "$RUNNER_TEMP/storage-update/compose.storage.yaml"
+          cp docs/shared-host-storage.md "$RUNNER_TEMP/storage-update/README.md"
+          chmod 0755 "$RUNNER_TEMP/storage-update/setup.sh"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz" storage-update
+          (cd "$RUNNER_TEMP" && sha256sum ai-security-audit-project-storage.tar.gz > ai-security-audit-project-storage.tar.gz.sha256)
           gh release create "application-${GITHUB_SHA:0:12}" \
             --target "$GITHUB_SHA" \
             --title "Application update" \
             --notes-file docs/application-updates.md \
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz" \
-            "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz.sha256"
+            "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz.sha256" \
+            "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz" \
+            "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz.sha256"

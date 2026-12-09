@@ -17,3 +17,6 @@ compose.verification-runtime.yaml
 compose.verification-lab.yaml
 verification/compose.demo.yaml
 verification-operator-token.txt
+/compose.storage.yaml
+/data/
+/manage.sh.before-project-storage

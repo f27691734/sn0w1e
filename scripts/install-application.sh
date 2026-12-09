@@ -30,6 +30,9 @@ configure_compose() {
   if [[ -f "$site_dir/compose.verification-runtime.yaml" ]]; then
     compose+=(-f "$site_dir/compose.verification-runtime.yaml")
   fi
+  if [[ -f "$site_dir/compose.storage.yaml" ]]; then
+    compose+=(-f "$site_dir/compose.storage.yaml")
+  fi
   if [[ -f "$site_dir/compose.expose.yaml" ]]; then
     compose+=(-f "$site_dir/compose.expose.yaml")
   fi

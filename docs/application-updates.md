@@ -19,6 +19,8 @@ bash update-release/application-update/install.sh "$PWD"
 
 Phase 6 复用 Phase 5 运行依赖，直接使用应用包升级。可选验证 Worker 默认不启用，登记与运行方式见 [Phase 6](phase6.md)；应用包中附带同一说明 PHASE6.md。
 
+共享主机可使用同一 Release 附带的 ai-security-audit-project-storage.tar.gz 配置补丁，见 [项目独立数据目录](shared-host-storage.md)。后续应用更新会继续加载既有 compose.storage.yaml，不改变业务数据位置。
+
 ## 后续应用更新
 
 重复下载、校验、解压、执行安装脚本这四个步骤。前端页面、后端业务逻辑和数据库迁移均放入应用包。安装器只从应用包清单中复制文件，旧版本已删除的代码文件会随整个应用目录替换而移除。

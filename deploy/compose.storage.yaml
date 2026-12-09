@@ -1,0 +1,48 @@
+# Project-owned storage only; the shared Docker daemon is unchanged.
+x-audit-logging: &audit-logging
+  driver: json-file
+  options:
+    max-size: "1m"
+    max-file: "3"
+
+services:
+  postgres:
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    tmpfs:
+      - /var/run/postgresql:size=8m,mode=1777
+      - /tmp:size=32m,mode=1777
+    logging: *audit-logging
+  redis:
+    volumes:
+      - ./data/redis:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    logging: *audit-logging
+  backend:
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./data/reports:/data/reports:ro
+      - ./data/tmp/backend:/tmp
+    logging: *audit-logging
+  scanner-worker:
+    volumes:
+      - ./data/uploads:/data/uploads:ro
+      - ./data/reports:/data/reports
+      - ./data/tmp/scanner:/tmp
+    logging: *audit-logging
+  agent-worker:
+    volumes:
+      - ./data/uploads:/data/uploads:ro
+      - ./data/tmp/agent:/tmp
+    logging: *audit-logging
+  frontend:
+    volumes:
+      - ./data/nginx-cache:/var/cache/nginx
+    tmpfs:
+      - /var/run:size=4m,mode=0755
+    logging: *audit-logging
+  verification-worker:
+    volumes:
+      - ./data/uploads:/data/uploads:ro
+    logging: *audit-logging
