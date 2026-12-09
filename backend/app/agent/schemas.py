@@ -11,6 +11,7 @@ class StartAudit(BaseModel):
     mode: Literal["both", "standards", "discovery"] = "both"
     max_candidates: int = Field(default=8, ge=1, le=20)
     context_budget: int = Field(default=24000, ge=4096, le=64000)
+    trace_enabled: bool = False
 
 
 class Assessment(BaseModel):
@@ -46,6 +47,9 @@ class RunView(BaseModel):
     provider: str
     model: str
     max_candidates: int
+    trace_enabled: bool
+    trace_bytes: int
+    trace_truncated: bool
     context_budget: int
     model_calls: int
     tool_calls: int
@@ -77,3 +81,26 @@ class AgentEventView(BaseModel):
     event: str
     message: str
     created_at: datetime
+
+
+class TraceSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    kind: str
+    model_call: int | None
+    tool_call_id: str | None
+    tool_name: str | None
+    payload_bytes: int
+    truncated: bool
+    created_at: datetime
+
+
+class TraceDetail(TraceSummary):
+    payload: dict
+
+
+class TracePage(BaseModel):
+    enabled: bool
+    saved_bytes: int
+    truncated: bool
+    entries: list[TraceSummary]

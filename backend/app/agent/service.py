@@ -39,6 +39,7 @@ def expire_stale(session: Session, job_id: str):
 def persist_result(session, run, tools, result):
     output = result["output"]
     warnings = list(result["warnings"])
+    normalized = []
     for item in output.assessments:
         candidate = tools.candidates[str(item.candidate_id)]
         selected = [tools.evidence[key] for key in dict.fromkeys(item.evidence_ids)]
@@ -78,7 +79,10 @@ def persist_result(session, run, tools, result):
             verdict=verdict, severity=item.severity, confidence=item.confidence,
             rationale=item.rationale, recommendation=item.recommendation,
             evidence=selected, evidence_complete=complete))
+        normalized.append({**item.model_dump(mode="json"), "verdict": verdict, "finding_id": finding_id,
+                           "evidence_complete": complete})
     run.summary, run.warnings = output.summary, list(dict.fromkeys(warnings))
     run.model_calls, run.tool_calls = result["model_calls"], min(result["tool_calls"], 12)
     run.status, run.finished_at, run.active_key = "completed", utcnow(), None
     session.add(AgentEvent(run_id=run.id, event="completed", message=f"AI 审计完成，生成 {len(output.assessments)} 项分析，保留人工审核。"))
+    return {"summary": run.summary, "warnings": run.warnings, "assessments": normalized}

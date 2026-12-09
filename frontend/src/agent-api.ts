@@ -11,6 +11,9 @@ export interface AgentRun {
   tool_calls: number
   context_budget: number
   max_candidates: number
+  trace_enabled: boolean
+  trace_bytes: number
+  trace_truncated: boolean
   summary: string | null
   error: string | null
   warnings: string[]
@@ -37,4 +40,35 @@ export const verdictLabels: Record<string, string> = {
 }
 export const agentStatusLabels: Record<string, string> = {
   queued: '等待 Agent', running: '调查中', completed: '审计完成', failed: '审计失败',
+}
+
+export interface AgentTraceSummary {
+  id: number
+  kind: string
+  model_call: number | null
+  tool_call_id: string | null
+  tool_name: string | null
+  payload_bytes: number
+  truncated: boolean
+  created_at: string
+}
+
+export interface TraceMessage { role?: string; content?: unknown; tool_calls?: unknown; tool_call_id?: string }
+export interface TracePayload {
+  request?: { model?: string; messages?: TraceMessage[]; [key: string]: unknown }
+  message?: TraceMessage
+  body?: string
+  raw_result?: unknown
+  delivered_message?: TraceMessage
+  delivered_in_full?: boolean
+  elapsed_ms?: number
+  notice?: string
+  [key: string]: unknown
+}
+export interface AgentTraceDetail extends AgentTraceSummary { payload: TracePayload }
+export interface AgentTracePage {
+  enabled: boolean
+  saved_bytes: number
+  truncated: boolean
+  entries: AgentTraceSummary[]
 }

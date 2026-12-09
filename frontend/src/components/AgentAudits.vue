@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { errorMessage, formatTime, get, post, severityLabels, type ScanEvent } from '../api'
 import { agentStatusLabels, verdictLabels, type AgentAssessment, type AgentRun } from '../agent-api'
+import AgentTracePanel from './AgentTracePanel.vue'
 
 const props = defineProps<{ jobId: string; ready: boolean; findingId?: string }>()
 const config = ref<{ provider: string; model: string; configured: boolean; mock: boolean }>()
@@ -12,6 +13,7 @@ const events = ref<ScanEvent[]>([])
 const mode = ref('both')
 const maxCandidates = ref(8)
 const contextBudget = ref(24000)
+const traceEnabled = ref(false)
 const busy = ref(false)
 const error = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -59,6 +61,7 @@ async function start() {
   try {
     const run = await post<AgentRun>('/scans/' + props.jobId + '/agent-runs', {
       mode: mode.value, max_candidates: maxCandidates.value, context_budget: contextBudget.value,
+      trace_enabled: traceEnabled.value,
     })
     selected.value = run
     await refresh()
@@ -97,8 +100,10 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
         <input :id="'ai-candidates-' + jobId" v-model.number="maxCandidates" type="number" min="1" max="20" class="context-budget">
         <label :for="'ai-budget-' + jobId">上下文预算</label>
         <input :id="'ai-budget-' + jobId" v-model.number="contextBudget" type="number" min="4096" max="64000" class="context-budget">
+        <el-switch v-model="traceEnabled" aria-label="记录完整对话" active-text="记录完整对话" />
         <el-button type="primary" native-type="submit" :loading="busy" :disabled="!ready || !config?.configured || runs.some(run => ['queued', 'running'].includes(run.status))">启动 AI 审计</el-button>
       </form>
+      <p class="subtitle">完整对话默认不记录；开启后仅对新任务生效，记录会包含代码片段。</p>
       <el-table :data="runs" empty-text="暂无 AI 审计记录">
         <el-table-column label="审计任务" min-width="200"><template #default="{ row }"><el-button link type="primary" @click="inspect(row)">{{ formatTime(row.created_at) }}</el-button></template></el-table-column>
         <el-table-column label="模型" min-width="180"><template #default="{ row }">{{ row.provider }} · {{ row.model }}</template></el-table-column>
@@ -111,6 +116,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
         <el-alert v-if="selected.error" class="error" :title="selected.error" type="error" :closable="false" />
         <el-alert v-for="warning in selected.warnings" :key="warning" class="error" :title="warning" type="warning" :closable="false" />
         <details><summary>查看 Agent 工具日志</summary><ul class="event-list"><li v-for="event in events" :key="event.id">{{ formatTime(event.created_at) }} {{ event.message }}</li></ul></details>
+        <AgentTracePanel :run-id="selected.id" :enabled="selected.trace_enabled" :status="selected.status" />
       </template>
     </template>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />

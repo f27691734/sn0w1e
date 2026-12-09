@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -252,6 +252,9 @@ class AgentRun(Base):
     model: Mapped[str] = mapped_column(String(200))
     max_candidates: Mapped[int]
     context_budget: Mapped[int]
+    trace_enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
+    trace_bytes: Mapped[int] = mapped_column(default=0, server_default="0")
+    trace_truncated: Mapped[bool] = mapped_column(default=False, server_default=false())
     model_calls: Mapped[int] = mapped_column(default=0)
     tool_calls: Mapped[int] = mapped_column(default=0)
     summary: Mapped[str | None] = mapped_column(Text)
@@ -284,6 +287,20 @@ class AgentEvent(Base):
     run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
     event: Mapped[str] = mapped_column(String(48))
     message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentTrace(Base):
+    __tablename__ = "agent_traces"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    model_call: Mapped[int | None]
+    tool_call_id: Mapped[str | None] = mapped_column(String(200))
+    tool_name: Mapped[str | None] = mapped_column(String(100))
+    payload: Mapped[dict] = mapped_column(JSON)
+    payload_bytes: Mapped[int]
+    truncated: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

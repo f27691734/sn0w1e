@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { createRouter, createWebHistory } from 'vue-router'
 import {
   ElAlert, ElButton, ElCheckbox, ElForm, ElFormItem, ElInput, ElOption,
-  ElProgress, ElSelect, ElSkeleton, ElTable, ElTableColumn, ElTag, ElLoading,
+  ElProgress, ElSelect, ElSkeleton, ElSwitch, ElTable, ElTableColumn, ElTag, ElLoading,
 } from 'element-plus'
 import 'element-plus/dist/index.css'
 import './style.css'
@@ -27,7 +27,7 @@ const router = createRouter({
 const app = createApp(App).use(createPinia()).use(router)
 for (const component of [
   ElAlert, ElButton, ElCheckbox, ElForm, ElFormItem, ElInput, ElOption,
-  ElProgress, ElSelect, ElSkeleton, ElTable, ElTableColumn, ElTag,
+  ElProgress, ElSelect, ElSkeleton, ElSwitch, ElTable, ElTableColumn, ElTag,
 ]) {
   app.use(component)
 }

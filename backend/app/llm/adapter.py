@@ -45,7 +45,7 @@ class OpenAIAdapter:
     def __init__(self, config: LLMSettings, transport=None):
         self.config, self.transport = config, transport
 
-    def complete(self, messages, tools):
+    def complete(self, messages, tools, *, observer=None):
         config = self.config
         headers = {"Content-Type": "application/json"}
         if config.api_key.get_secret_value():
@@ -58,19 +58,31 @@ class OpenAIAdapter:
             payload.update(tools=tools, tool_choice="auto")
         if config.json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if observer:
+            observer("model_request", {"format": "openai_http", "request": payload})
         try:
             verify = ssl.create_default_context(cafile=config.ca_bundle) if config.ca_bundle else True
             with httpx.Client(timeout=config.timeout, follow_redirects=False, trust_env=False,
                               verify=verify, transport=self.transport) as client:
                 with client.stream("POST", config.base_url.rstrip("/") + "/chat/completions",
                                    headers=headers, json=payload) as response:
-                    if response.status_code != 200:
+                    if response.status_code != 200 and observer is None:
                         raise LLMError(f"模型接口返回 HTTP {response.status_code}，请检查部署配置。")
                     body = bytearray()
-                    for chunk in response.iter_bytes():
-                        body.extend(chunk)
-                        if len(body) > MAX_RESPONSE_BYTES:
-                            raise LLMError("模型响应超过大小限制。")
+                    complete = False
+                    try:
+                        for chunk in response.iter_bytes():
+                            remaining = MAX_RESPONSE_BYTES - len(body)
+                            body.extend(chunk[:remaining])
+                            if len(chunk) > remaining:
+                                raise LLMError("模型响应超过大小限制。")
+                        complete = True
+                    finally:
+                        if observer:
+                            observer("model_response", {"format": "openai_http", "status_code": response.status_code,
+                                "body": bytes(body).decode("utf-8", errors="replace"), "body_complete": complete})
+                    if response.status_code != 200:
+                        raise LLMError(f"模型接口返回 HTTP {response.status_code}，请检查部署配置。")
             result = json.loads(body)
             choice = result["choices"][0]
             if choice.get("finish_reason") not in {"stop", "tool_calls"}:

@@ -1,9 +1,12 @@
 {
   "name": "ai-security-audit-frontend",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
-  "scripts": {"dev": "vite", "build": "vue-tsc --noEmit && vite build"},
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build"
+  },
   "dependencies": {
     "axios": "^1.13.5",
     "echarts": "^6.0.0",

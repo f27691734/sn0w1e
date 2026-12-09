@@ -1,15 +1,15 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_session
 from ..llm.config import settings
-from ..models import AgentAssessment, AgentEvent, AgentRun, Finding, Report, ScanJob
+from ..models import AgentAssessment, AgentEvent, AgentRun, AgentTrace, Finding, Report, ScanJob
 from ..schemas import Envelope
-from .schemas import AgentEventView, AssessmentView, RunView, StartAudit
+from .schemas import AgentEventView, AssessmentView, RunView, StartAudit, TraceDetail, TracePage, TraceSummary
 from .service import expire_stale
 from .worker import enqueue_audit
 
@@ -115,3 +115,25 @@ def finding_analyses(finding_id: UUID, session: Db, limit: Limit = 20) -> Envelo
     return Envelope(data=[AssessmentView.model_validate(item) for item in session.scalars(
         select(AgentAssessment).join(AgentRun, AgentAssessment.run_id == AgentRun.id).where(
             AgentAssessment.finding_id == str(finding_id)).order_by(AgentRun.created_at.desc()).limit(limit))])
+
+
+@router.get("/agent-runs/{run_id}/trace")
+def trace_list(run_id: UUID, session: Db, response: Response, after: Annotated[int, Query(ge=0)] = 0,
+               limit: Limit = 100) -> Envelope[TracePage]:
+    run = require_run(session, run_id)
+    response.headers["Cache-Control"] = "no-store"
+    # Payloads are fetched only when a user expands an entry.
+    columns = [getattr(AgentTrace, field) for field in TraceSummary.model_fields]
+    rows = session.execute(select(*columns).where(AgentTrace.run_id == run.id, AgentTrace.id > after).order_by(AgentTrace.id).limit(limit))
+    return Envelope(data=TracePage(enabled=run.trace_enabled, saved_bytes=run.trace_bytes,
+        truncated=run.trace_truncated, entries=[TraceSummary.model_validate(row._mapping) for row in rows]))
+
+
+@router.get("/agent-runs/{run_id}/trace/{entry_id}")
+def trace_detail(run_id: UUID, entry_id: int, session: Db, response: Response) -> Envelope[TraceDetail]:
+    require_run(session, run_id)
+    response.headers["Cache-Control"] = "no-store"
+    row = session.scalar(select(AgentTrace).where(AgentTrace.id == entry_id, AgentTrace.run_id == str(run_id)))
+    if row is None:
+        raise HTTPException(404, "Trace entry not found in this audit.")
+    return Envelope(data=TraceDetail.model_validate(row))

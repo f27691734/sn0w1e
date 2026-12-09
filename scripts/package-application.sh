@@ -26,6 +26,7 @@ cp "$repo_dir/docs/application-updates.md" "$release_dir/README.md"
 cp "$repo_dir/docs/phase4.md" "$release_dir/PHASE4.md"
 cp "$repo_dir/docs/phase5.md" "$release_dir/PHASE5.md"
 cp "$repo_dir/docs/phase6.md" "$release_dir/PHASE6.md"
+cp "$repo_dir/docs/agent-tracing.md" "$release_dir/AGENT-TRACING.md"
 mkdir -p "$release_dir/verification"
 cp "$repo_dir/verification/config.example.json" "$repo_dir/verification/secrets.example.env" "$repo_dir/verification/compose.demo.example.yaml" "$release_dir/verification/"
 find "$release_dir" -type d -exec chmod 0755 {} +

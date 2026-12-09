@@ -2,6 +2,8 @@
 
 业务代码更新使用独立应用包。运行镜像提供 Python、已安装的依赖和 Nginx。后端代码、数据库迁移、前端构建产物和 Nginx 配置从宿主机 application 目录以只读方式挂载。
 
+当前应用更新加入可选 Agent 完整对话追踪，沿用现有镜像，自动迁移至 Alembic 0007。开启方式和保留内容见 [对话追踪](agent-tracing.md)，包内附带 AGENT-TRACING.md。
+
 ## 首次切换现有离线部署
 
 下载 Release 中的 ai-security-audit-application.tar.gz 和同名 .sha256 文件，放在同一目录。在现有离线部署目录下核对 SHA256，再将包解压到独立目录：

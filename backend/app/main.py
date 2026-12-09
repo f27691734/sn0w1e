@@ -85,7 +85,7 @@ class RequestGuardMiddleware:
         await self.app(scope, bounded_receive, send)
 
 
-app = FastAPI(title="AI Security Audit Platform", version="0.6.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="AI Security Audit Platform", version="0.6.1", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(RequestGuardMiddleware)
 app.include_router(context_router)
 app.include_router(agent_router)

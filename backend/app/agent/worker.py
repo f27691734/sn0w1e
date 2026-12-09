@@ -11,6 +11,7 @@ from ..worker import celery
 from .graph import Investigation
 from .service import emit, fail_run, persist_result
 from .tools import RepositoryTools
+from .trace import ObservedAdapter, TraceRecorder
 
 
 def run_audit(run_id, storage=None, session_factory=SessionLocal, adapter=None):
@@ -24,6 +25,7 @@ def run_audit(run_id, storage=None, session_factory=SessionLocal, adapter=None):
         config = settings()
         if config.provider != run.provider or (config.model or "mock-security-auditor") != run.model:
             raise LLMError("模型配置在排队期间发生变化，请重新启动审计。")
+        trace = TraceRecorder(session_factory, run_id, [config.api_key.get_secret_value()]) if run.trace_enabled else None
         def event(name, message):
             emit(session_factory, run_id, name, message)
 
@@ -44,13 +46,18 @@ def run_audit(run_id, storage=None, session_factory=SessionLocal, adapter=None):
                 result = {"output": AnalysisOutput(summary="本次范围内没有可调查的静态发现或数据流候选。", assessments=[]),
                           "model_calls": 0, "tool_calls": 0, "warnings": warnings}
             else:
-                result = Investigation(adapter or get_adapter(config), tools, event, checkpoint).run(initial, warnings)
+                model = adapter or get_adapter(config)
+                if trace:
+                    model = ObservedAdapter(model, trace)
+                result = Investigation(model, tools, event, checkpoint, trace).run(initial, warnings)
             # Commit all assessments and new findings atomically after every output is validated.
             stored = session.scalar(select(AgentRun).where(AgentRun.id == run_id).with_for_update())
             session.refresh(stored)
             if stored.status != "running":
                 return
-            persist_result(session, stored, tools, result)
+            normalized = persist_result(session, stored, tools, result)
+            if trace:
+                trace.write(session, stored, "final_result", normalized)
             session.commit()
     except (LLMError, SoftTimeLimitExceeded) as exc:
         fail_run(session_factory, run_id, str(exc) if isinstance(exc, LLMError) else "Agent 超过任务执行时限。")
