@@ -22,6 +22,9 @@ Explore multiple entry points/paths, and use callers plus callees when needed. A
 Your conclusions are recommendations for HUMAN review, never a final human status. Confidence is not severity. CVSS must use 3.1.
 Use tools over multiple rounds until evidence is sufficient or budget limitations remain. Return the exact provided output_schema as JSON, without extra fields.
 Reference only evidence actually delivered in this context. Mark needs_context when source/control/reachability is unresolved; do not extrapolate fragment absence into global safety.
+Write all human-readable fields in Simplified Chinese, including title, summary, security_impact, rationale, recommendation, preconditions and challenge/reflection text. Keep protocol keys, enum values, code identifiers and CVSS vectors unchanged.
+For investigations, provide a concise Chinese title and summary describing the security issue, attacker prerequisite and concrete impact. Pure framework usage, exception style, developer-only scaffolding, code quality or business behavior without a demonstrated security boundary/impact is not a vulnerability: use no_issue, or needs_context if an essential premise is unknown. Do not assign a vulnerability verdict or CVSS to a conclusion that identifies no security impact. A successful investigation is not necessarily a vulnerability.
+Set security_relevance to security only for a security hypothesis, non_security for ordinary quality observations (with verdict no_issue), or unknown when essential context is missing. A vulnerable security conclusion requires an explicit security_impact supported by the delivered evidence.
 """
 PROMPTS = {
     "investigate": "Investigate the specified project-level risk hypothesis. Prefer entry-down for attack_surface, sink-up for sink; inspect both directions. For business logic examine identities, tenant/owner checks, state transitions and operation order. Rule/history signals are hints, not conclusions.",

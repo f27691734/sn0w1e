@@ -37,6 +37,15 @@ globalThis.__auditGet = async (url, params = {}) => {
     const offset = params.after ? Number(params.after.split('-').at(-1)) + 1 : 0
     return Array.from({ length: 20 }, (_, i) => ({ id: id + '-' + (i + offset), kind: 'investigate', status: 'pending', checkpoint_revision: 0, error_code: null }))
   }
+  if (url.endsWith('/results')) {
+    const record = params.group === 'no_issue'
+    return {counts:{risk:1,pending:1,no_issue:1},total:1,offset:0,items:[{
+      id:id+(record?'-record':'-risk'),group:record?'no_issue':'pending',group_label:record?'本次未发现安全问题':'待人工审核',
+      title:record?'非漏洞调查记录标题':'需要突出的漏洞标题',summary:record?'调查记录不进入风险清单。':'简短中文漏洞总结。',
+      recommendation:'修复建议',category:'权限安全',severity:'high',cvss:record?null:{score:8.1,vector:'CVSS:3.1/fixture'},
+      confidence:0.8,file_path:'src/a.java',line:1,finding_id:null,challenge_label:'独立复核支持',localized:true,
+    }]}
+  }
   return []
 }
 let app
@@ -44,7 +53,7 @@ try {
   await build({ entryPoints: [path.join(rootDir, 'src/components/AgentV2Panel.vue')], outfile: output,
     bundle: true, format: 'esm', platform: 'node', packages: 'external', logLevel: 'silent', plugins: [{ name: 'component-check', setup(b) {
       b.onResolve({ filter: /\/api$/ }, () => ({ path: 'mock-api', namespace: 'mock' }))
-      b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const get=(...a)=>globalThis.__auditGet(...a);export const post=async()=>({});export const errorMessage=e=>String(e);export const formatTime=x=>x;', loader: 'js' }))
+      b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const get=(...a)=>globalThis.__auditGet(...a);export const post=async()=>({});export const errorMessage=e=>String(e);export const formatTime=x=>x;export const severityLabels={critical:"严重",high:"高危",medium:"中危",low:"低危"};', loader: 'js' }))
       b.onLoad({ filter: /\.vue$/ }, async args => {
         const { descriptor } = parse(await fs.readFile(args.path, 'utf8'), { filename: args.path })
         return { contents: compileScript(descriptor, { id: args.path, inlineTemplate: true }).content, loader: 'ts', resolveDir: path.dirname(args.path) }
@@ -72,11 +81,16 @@ try {
   const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve() }
   const nodes = n => [n, ...n.children.flatMap(nodes)], text = n => n.text + n.children.map(text).join('')
   await flush(); assert(text(root).includes('ROOT-A'))
+  assert(text(root).includes('需要突出的漏洞标题') && text(root).includes('简短中文漏洞总结。'))
+  assert(!text(root).includes('非漏洞调查记录标题'), 'non-issue records must not appear in the default risk group')
+  const records=nodes(root).find(n=>n.tag==='button'&&text(n).includes('未发现安全问题的记录'))
+  assert(records);records.props.onClick();await flush()
+  assert(text(root).includes('非漏洞调查记录标题')&&!text(root).includes('需要突出的漏洞标题'))
   const more = nodes(root).find(n => n.tag === 'el-button' && text(n).includes('更多任务'))
   assert(more); await more.props.onClick(); await flush()
   assert.equal(nodes(root).filter(n => n.tag === 'li' && text(n).includes('Checkpoint')).length, 40)
   assert(timers.size > 0, 'pagination must leave overview polling scheduled')
-  const tick = () => { const [id, fn] = timers.entries().next().value; timers.delete(id); fn() }
+  const tick = () => { for(const [id,fn] of [...timers]) if(timers.delete(id)) fn() }
   tick(); await flush(); assert(calls.filter(x => x.endsWith('/progress')).length >= 2)
   assert.equal(nodes(root).filter(n => n.tag === 'li' && text(n).includes('Checkpoint')).length, 40, 'poll must preserve expanded pages')
   deferA = true; tick(); await flush(); assert(releaseA)

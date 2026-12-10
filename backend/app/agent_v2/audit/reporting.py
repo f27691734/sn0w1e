@@ -17,7 +17,7 @@ from .contracts import ClaimOutput, ChallengeOutput, ReflectionOutput
 
 
 class ReportDocument(Contract):
-    schema_version: str = "v2-1.0"
+    schema_version: str = "v2-1.1"
     report_id: UUID
     run_id: UUID
     kind: str = Field(pattern=r"^(vulnerability|compliance)$")
@@ -36,6 +36,7 @@ class ReportDocument(Contract):
     claims: tuple[dict, ...]
     checks: tuple[dict, ...]
     reflections: tuple[dict, ...]
+    presentation: dict = Field(default_factory=dict)
 
 
 def freeze_reports(session, state, result_version=None):
@@ -58,7 +59,7 @@ def freeze_reports(session, state, result_version=None):
         limitations.append("用户显式关闭了默认开启的误报反思。")
     if not coverage["baseline_complete"]:
         limitations.append("基础审计覆盖未完成，详见文件台账，不能宣称全量审计完成。")
-    claims, findings = [], []
+    claims, findings, finding_ids = [], [], set()
     for row in session.scalars(select(AuditClaim).where(AuditClaim.run_id == str(state.run_id)).order_by(AuditClaim.id)):
         claim = ClaimOutput.model_validate(row.claim)
         challenge = session.scalar(select(ChallengeRecord).where(ChallengeRecord.claim_id == row.id))
@@ -68,7 +69,8 @@ def freeze_reports(session, state, result_version=None):
             "evidence": [{"id": str(key), "source": SourceEvidence.model_validate(session.get(EvidenceRecord, str(key)).source).model_dump(mode="json")}
                          for key in claim.evidence_ids],
             "challenge": ChallengeOutput.model_validate(challenge.result).model_dump(mode="json") if challenge else None})
-        if row.finding_id:
+        if row.finding_id and row.finding_id not in finding_ids:
+            finding_ids.add(row.finding_id)
             findings.append({**FindingPublicationGateway(session).snapshot(row.finding_id), "cvss": row.cvss, "claim_id": row.id})
     checks = []
     for file in files:

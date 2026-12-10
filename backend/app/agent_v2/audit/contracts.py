@@ -111,6 +111,9 @@ class ClaimOutput(Contract):
     simulation: bool
     verdict: Literal["vulnerable", "no_issue", "needs_context"]
     title: str = Field(min_length=1, max_length=160)
+    summary: str | None = Field(default=None, min_length=1, max_length=320, description="简体中文漏洞或调查结论摘要，保留攻击前提与未知项")
+    security_impact: str | None = Field(default=None, min_length=1, max_length=1500, description="具体安全影响；普通质量问题不得写成安全漏洞")
+    security_relevance: Literal["security", "non_security", "unknown"] = Field(default="unknown", description="区分安全问题、普通质量问题与证据不足；历史记录默认unknown")
     category: str = Field(min_length=1, max_length=64)
     cwe: str | None = Field(default=None, pattern=r"^CWE-[0-9]{1,5}$")
     confidence: float = Field(ge=0, le=1)
@@ -129,6 +132,10 @@ class ClaimOutput(Contract):
 
     @model_validator(mode="after")
     def references(self):
+        if self.security_relevance == "non_security" and self.verdict != "no_issue":
+            raise ValueError("Non-security observations must not be risk conclusions.")
+        if self.security_relevance == "security" and self.verdict == "vulnerable" and not self.security_impact:
+            raise ValueError("Security risk claims need a concrete security impact.")
         if self.primary_evidence_id not in self.evidence_ids or len(set(self.evidence_ids)) != len(self.evidence_ids):
             raise ValueError("Invalid primary or duplicate evidence references.")
         if self.verdict == "vulnerable" and (not self.cvss_vector or not self.cvss_rationale):

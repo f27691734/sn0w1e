@@ -3,31 +3,32 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { errorMessage, get, post } from '../api'
 import type { AuditProgress } from '../agent-v2-progress'
 import AgentV2Progress from './AgentV2Progress.vue'
+import AgentV2Results from './AgentV2Results.vue'
 
 const props = defineProps<{ runId: string; status: string }>()
 const emit = defineEmits<{ updated: [] }>()
 interface Task { id: string; kind: string; status: string; checkpoint_revision: number; error_code: string | null }
-interface Claim { id: string; claim: { title: string; verdict: string; preconditions: string[] }; cvss: { vector: string; score: number } | null; challenge: { recommendation: string; rationale: string; counterexamples: { scenario: string; actor: string; input_or_state: string; path_condition: string; result: string; rationale: string }[] } | null }
 interface Reflection { id: string; claim_ids: string[]; result: { suggestion: string; rationale: string } }
-interface Report { id: string; kind: string; result_version: string; artifacts: Record<string, unknown> }
+interface Report { id: string; kind: string; result_version: string; artifacts: Record<string, unknown>; language_status?: string; created_at?: string }
 const progress = ref<AuditProgress>()
 const coverage = computed(() => progress.value?.coverage)
 const tasks = ref<Task[]>([])
-const claims = ref<Claim[]>([])
 const reflections = ref<Reflection[]>([])
 const reports = ref<Report[]>([])
+const currentReports = computed(() => reports.value.filter((report,index,all) => all.findIndex(item => item.kind === report.kind) === index))
+const olderReports = computed(() => reports.value.filter(report => !currentReports.value.some(item => item.id === report.id)))
 const error = ref('')
 const busy = ref(false)
 const loadingMore = ref(false)
-const more = ref({ tasks: false, claims: false, reflections: false })
-const expandedPages = ref({ tasks: false, claims: false, reflections: false })
+const more = ref({ tasks: false, reflections: false })
+const expandedPages = ref({ tasks: false, reflections: false })
 let generation = 0
 let refreshRequest = 0
 let disposed = false
 let timer: ReturnType<typeof setTimeout> | undefined
 const base = () => '/agent-v2/runs/' + props.runId
 const ratio = (value: number | null) => value === null ? '暂无分母' : (value * 100).toFixed(1) + '%'
-async function page<T>(kind: 'tasks' | 'claims' | 'reflections'): Promise<T[]> {
+async function page<T>(kind: 'tasks' | 'reflections'): Promise<T[]> {
   return get<T[]>(base() + '/' + kind, { limit: 20 })
 }
 async function refresh() {
@@ -37,16 +38,14 @@ async function refresh() {
   try {
     const result = await Promise.allSettled([
       get<AuditProgress>(base() + '/progress'), expandedPages.value.tasks ? Promise.resolve(tasks.value) : page<Task>('tasks'),
-      expandedPages.value.claims ? Promise.resolve(claims.value) : page<Claim>('claims'),
       expandedPages.value.reflections ? Promise.resolve(reflections.value) : page<Reflection>('reflections'), get<Report[]>(base() + '/reports'),
     ] as const)
     if (disposed || stamp !== generation || request !== refreshRequest) return
     if (result[0].status === 'fulfilled') progress.value = result[0].value
     if (result[1].status === 'fulfilled' && !expandedPages.value.tasks) tasks.value = result[1].value
-    if (result[2].status === 'fulfilled' && !expandedPages.value.claims) claims.value = result[2].value
-    if (result[3].status === 'fulfilled' && !expandedPages.value.reflections) reflections.value = result[3].value
-    if (result[4].status === 'fulfilled') reports.value = result[4].value
-    for (const [index, kind] of [[1, 'tasks'], [2, 'claims'], [3, 'reflections']] as const) {
+    if (result[2].status === 'fulfilled' && !expandedPages.value.reflections) reflections.value = result[2].value
+    if (result[3].status === 'fulfilled') reports.value = result[3].value
+    for (const [index, kind] of [[1, 'tasks'], [2, 'reflections']] as const) {
       const item = result[index]
       if (item.status === 'fulfilled' && !expandedPages.value[kind]) more.value[kind] = item.value.length === 20
     }
@@ -60,7 +59,7 @@ async function refresh() {
     }
   }
 }
-async function loadMore(kind: 'tasks' | 'claims' | 'reflections') {
+async function loadMore(kind: 'tasks' | 'reflections') {
   if (loadingMore.value) return
   loadingMore.value = true
   expandedPages.value[kind] = true
@@ -68,12 +67,11 @@ async function loadMore(kind: 'tasks' | 'claims' | 'reflections') {
   // Pagination must not stop the independent overview refresh timer.
   refreshRequest++
   try {
-    const current = kind === 'tasks' ? tasks.value : kind === 'claims' ? claims.value : reflections.value
-    const result = await get<(Task | Claim | Reflection)[]>(base() + '/' + kind, {limit: 20, ...(current.length ? {after: current.at(-1)?.id} : {})})
+    const current = kind === 'tasks' ? tasks.value : reflections.value
+    const result = await get<(Task | Reflection)[]>(base() + '/' + kind, {limit: 20, ...(current.length ? {after: current.at(-1)?.id} : {})})
     if (disposed || stamp !== generation) return
     more.value[kind] = result.length === 20
     if (kind === 'tasks') tasks.value = [...tasks.value, ...result as Task[]]
-    if (kind === 'claims') claims.value = [...claims.value, ...result as Claim[]]
     if (kind === 'reflections') reflections.value = [...reflections.value, ...result as Reflection[]]
   } catch (cause) { if (stamp === generation && !disposed) error.value = errorMessage(cause) }
   finally {
@@ -84,8 +82,8 @@ async function loadMore(kind: 'tasks' | 'claims' | 'reflections') {
   }
 }
 async function resetDetails() {
-  tasks.value = []; claims.value = []; reflections.value = []
-  expandedPages.value = { tasks: false, claims: false, reflections: false }
+  tasks.value = []; reflections.value = []
+  expandedPages.value = { tasks: false, reflections: false }
   await refresh()
 }
 async function action(value: 'pause' | 'resume' | 'cancel' | 'reports') {
@@ -98,9 +96,9 @@ async function action(value: 'pause' | 'resume' | 'cancel' | 'reports') {
 }
 watch(() => props.runId, () => {
   generation++; clearTimeout(timer)
-  progress.value = undefined; tasks.value = []; claims.value = []; reflections.value = []; reports.value = []; error.value = ''
+  progress.value = undefined; tasks.value = []; reflections.value = []; reports.value = []; error.value = ''
   loadingMore.value = false
-  expandedPages.value = { tasks: false, claims: false, reflections: false }
+  expandedPages.value = { tasks: false, reflections: false }
   void refresh()
 }, { immediate: true })
 watch(() => props.status, () => void refresh())
@@ -114,7 +112,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
       <el-button v-if="['queued','running'].includes(status)" :disabled="busy" @click="action('pause')">暂停后续派发</el-button>
       <el-button v-if="status === 'paused'" :disabled="busy" @click="action('resume')">继续审计</el-button>
       <el-button v-if="['queued','running','paused'].includes(status)" :disabled="busy" @click="action('cancel')">取消审计</el-button>
-      <el-button v-if="['completed','incomplete'].includes(status)" :disabled="busy" @click="action('reports')">按最新人工审核生成双报告</el-button>
+      <el-button v-if="['completed','incomplete'].includes(status)" :disabled="busy" @click="action('reports')">复用已有审计，生成中文摘要与新报告</el-button>
     </div>
     <AgentV2Progress v-if="progress" :progress="progress" />
     <p v-if="!progress" class="subtitle">正在加载审计阶段与执行概况。</p>
@@ -130,33 +128,19 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
       <ul><li v-for="task in tasks" :key="task.id">{{ task.kind }} · {{ task.status }} · Checkpoint {{ task.checkpoint_revision }}{{ task.error_code ? ' · ' + task.error_code : '' }}</li></ul>
       <el-button v-if="more.tasks" :loading="loadingMore" @click="loadMore('tasks')">更多任务</el-button>
     </details>
-    <details><summary>独立挑战复核与 CVSS 3.1</summary>
-      <article v-for="item in claims" :key="item.id">
-        <h5>{{ item.claim.title }} · {{ item.claim.verdict }}</h5>
-        <p v-if="item.cvss">CVSS 3.1 {{ item.cvss.score }} · {{ item.cvss.vector }}</p>
-        <p>攻击前提：{{ item.claim.preconditions.join('；') }}</p>
-        <template v-if="item.challenge">
-          <p>{{ item.challenge.recommendation }} · {{ item.challenge.rationale }}</p>
-          <div v-for="(example,index) in item.challenge.counterexamples" :key="index">
-            <p>反例：{{ example.scenario }} · {{ example.result }}</p>
-            <p>主体 {{ example.actor }} · 输入/状态 {{ example.input_or_state }} · 路径前提 {{ example.path_condition }}</p>
-            <p>{{ example.rationale }}</p>
-          </div>
-        </template>
-        <p v-else>独立挑战尚未成功完成，不能据此排除风险。</p>
-      </article>
-      <el-button v-if="more.claims" :loading="loadingMore" @click="loadMore('claims')">更多调查结论</el-button>
-    </details>
+    <AgentV2Results :run-id="runId" :status="status"/>
     <details><summary>误报反思建议，人工最终裁决</summary>
       <p v-for="item in reflections" :key="item.id">共享前提簇（{{ item.claim_ids.length }} 项）：{{ item.result.suggestion }} · {{ item.result.rationale }}</p>
       <el-button v-if="more.reflections" :loading="loadingMore" @click="loadMore('reflections')">更多反思记录</el-button>
     </details>
-    <details><summary>漏洞与安全规范双报告</summary>
-      <article v-for="report in reports" :key="report.id">
+    <details open><summary>漏洞与安全规范双报告 · 中文目录与风险摘要</summary>
+      <article v-for="report in currentReports" :key="report.id">
         <p>{{ report.kind === 'vulnerability' ? '漏洞报告' : '安全规范合规报告' }} · {{ report.result_version }}</p>
-        <a v-for="format in Object.keys(report.artifacts)" :key="format" class="artifact" :href="'/api/v1' + base() + '/reports/' + report.id + '/' + format" target="_blank" rel="noopener">{{ format.toUpperCase() }}</a>
+        <a v-for="format in Object.keys(report.artifacts)" :key="format" class="artifact" :href="'/api/v1' + base() + '/reports/' + report.id + '/' + format" target="_blank" rel="noopener">{{ format === 'html' ? '在线查看 HTML（含目录）' : format === 'pdf' ? 'PDF（含跳转目录）' : format.toUpperCase() }}</a>
+        <p v-if="report.language_status === 'partial'">部分中文摘要生成失败，当前使用中文分类摘要；可查看原始记录或重新生成报告。</p>
         <p v-if="!Object.keys(report.artifacts).length">等待后台生成，或检查报告任务的失败原因。</p>
       </article>
+      <details v-if="olderReports.length"><summary>历史报告版本（保留原始内容）</summary><p v-for="report in olderReports" :key="report.id">{{ report.kind === 'vulnerability' ? '漏洞报告' : '安全规范合规报告' }} · {{ report.result_version }} <a v-for="format in Object.keys(report.artifacts)" :key="format" class="artifact" :href="'/api/v1' + base() + '/reports/' + report.id + '/' + format" target="_blank" rel="noopener">{{ format.toUpperCase() }}</a></p></details>
     </details>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
   </section>

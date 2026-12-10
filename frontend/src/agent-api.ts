@@ -9,6 +9,7 @@ export interface AgentRun {
   provider: string
   model: string
   model_calls: number
+  report_model_calls?: number
   tool_calls: number
   context_budget: number
   max_candidates: number
@@ -37,6 +38,7 @@ export interface AgentAssessment {
 }
 
 export const verdictLabels: Record<string, string> = {
+  no_issue: '本次未发现安全问题', needs_context: '待补充证据',
   likely_vulnerable: '倾向存在风险', likely_false_positive: '倾向误报', needs_review: '证据待核实',
 }
 export const agentStatusLabels: Record<string, string> = {

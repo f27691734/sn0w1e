@@ -35,11 +35,11 @@ def project_step(self, run_id):
             return
     try:
         model = audit_model(state.request.execution_mode)
-        if model.identity != state.identity:
+        if model.identity != state.identity and state.phase != "report":
             from .errors import V2Error
             raise V2Error("audit_model_configuration_changed")
-        # The professional processor checks the frozen identity. Changed config
-        # fails a task observably instead of producing an endless queue retry.
+        # Investigation retains its frozen identity. Report-only translation may
+        # use the current transport without rerunning or rewriting that audit.
         state = run_one(SessionLocal, run_id, TaskProcessor(get_storage(), model))
     except Exception as exc:
         # Celery exception arguments must not serialize credentials/provider data.

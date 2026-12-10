@@ -52,6 +52,11 @@ def run_view(session, row):
     tools_used = session.scalar(select(func.count()).select_from(EventRecord).where(EventRecord.run_id == row.id,
         EventRecord.payload["kind"].as_string() == "gateway_requested",
         EventRecord.payload["detail"]["operation"].as_string() == "context"))
+    translation_tasks = select(AuditTask.id).where(AuditTask.run_id == row.id, AuditTask.payload["action"].as_string() == "localize")
+    report_calls = session.scalar(select(func.count()).select_from(EventRecord).where(EventRecord.run_id == row.id,
+        EventRecord.payload["kind"].as_string() == "gateway_requested",
+        EventRecord.payload["detail"]["operation"].as_string() == "report",
+        EventRecord.payload["detail"]["target_id"].as_string().in_(translation_tasks)))
     result = state.result
     summary = f"V2 · {state.phase} · 项目级主动审计；候选上限不限制全量覆盖。"
     if result:
@@ -62,7 +67,8 @@ def run_view(session, row):
     return {"id": row.id, "job_id": str(state.request.job_id), "status": state.status.value, "mode": "both",
         "engine_version": "v2", "phase": state.phase, "provider": state.identity.provider, "model": state.identity.model,
         "max_candidates": 0, "context_budget": state.request.context_byte_budget,
-        "model_calls": state.model_calls + state.baseline_calls_reserved, "tool_calls": tools_used,
+        "model_calls": state.model_calls + state.baseline_calls_reserved + report_calls,
+        "report_model_calls": report_calls, "tool_calls": tools_used,
         "trace_enabled": state.request.trace_enabled, "trace_bytes": state.trace_bytes, "trace_truncated": state.trace_truncated,
         "summary": summary, "warnings": warnings, "error": state.error_code, "created_at": row.created_at,
         "finished_at": row.updated_at if state.status in {"completed", "incomplete", "failed", "cancelled"} else None}
@@ -76,7 +82,8 @@ def assessment_view(session, row):
         evidence.append({"id": str(key), "file_path": source.file_path, "line": source.line, "sha256": source.file_sha256,
             "role": "program_verified_source", "snippet": source.excerpt})
     return {"id": row.id, "run_id": row.run_id, "candidate_id": row.id, "finding_id": row.finding_id,
-        "verdict": "likely_vulnerable" if claim.verdict == "vulnerable" else "needs_review",
+        "verdict": "likely_vulnerable" if claim.verdict == "vulnerable" else claim.verdict,
+        "original_verdict": claim.verdict,
         "severity": row.cvss["severity"] if row.cvss and row.cvss["severity"] != "none" else "low",
         "confidence": claim.confidence, "rationale": claim.rationale, "recommendation": claim.recommendation,
         "evidence": evidence, "evidence_complete": bool(evidence), "cvss": row.cvss, "engine_version": "v2"}

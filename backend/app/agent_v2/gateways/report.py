@@ -6,6 +6,7 @@ from urllib.parse import quote
 from app.reports.render import render_html, render_pdf
 from app.reports.schemas import ReportSnapshot
 from app.reports.storage import get_report_storage, MIMES
+from app.reports.v2_view import group, present, report_items
 
 from ..errors import V2Error
 from ..audit.reporting import ReportDocument
@@ -36,13 +37,14 @@ def sarif(document):
     results = []
     human_findings = {item["id"]: item for item in document["findings"]}
     if document["kind"] == "vulnerability":
-        for item in document["claims"]:
+        for item, _ in report_items(document):
             claim, source = item["claim"], item["primary_source"]
-            if claim["verdict"] == "no_issue":
-                continue
             human = human_findings.get(item["finding_id"])
+            if group(item, human["status"] if human else None) not in {"pending", "confirmed", "false_positive"}:
+                continue
+            display = present(item, human["status"] if human else None, document.get("presentation", {}).get("entries", {}).get(item["id"]))
             result = {"ruleId": "v2/" + claim["category"], "level": "warning",
-                "message": {"text": claim["title"] + "\n" + claim["rationale"]},
+                "message": {"text": display["title"] + "：" + display["summary"]},
                 "locations": [location(source)], "properties": {"claim_id": item["id"], "cvss": item["cvss"],
                     "confidence": claim["confidence"], "verdict": claim["verdict"], "human_finding_id": item["finding_id"],
                     "review_status": human["status"] if human else "unpublished",

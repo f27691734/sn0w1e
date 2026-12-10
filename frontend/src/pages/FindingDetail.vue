@@ -9,6 +9,7 @@ import { errorMessage, formatTime, get, post, reviewLabels, severityLabels, type
 const id = String(useRoute().params.id)
 const finding = ref<FindingDetail>()
 const scan = ref<Job>()
+const presentation = ref<{title:string;summary:string;recommendation:string}>()
 const note = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -16,6 +17,10 @@ const busy = ref(false)
 async function load() {
   finding.value = await get<FindingDetail>('/findings/' + id)
   scan.value = await get<Job>('/scans/' + finding.value.job_id)
+  if (finding.value.engine === 'ai') {
+    try { presentation.value = (await get<Record<string,{title:string;summary:string;recommendation:string}>>('/agent-v2/finding-presentations',{ids:id}))[id] }
+    catch { presentation.value = undefined }
+  }
 }
 
 async function review(status: ReviewStatus) {
@@ -45,7 +50,7 @@ onMounted(async () => {
   <RouterLink class="back" to="/findings">← 返回漏洞列表</RouterLink>
   <header class="page-header">
     <div>
-      <h1>{{ finding?.title ?? '发现详情' }}</h1>
+      <h1>{{ presentation?.title ?? finding?.title ?? '发现详情' }}</h1>
       <p v-if="finding" class="subtitle location">{{ finding.file_path }}:{{ finding.line }}</p>
     </div>
     <RouterLink v-if="finding" class="el-button" :to="'/scans/' + finding.job_id">查看所属任务</RouterLink>
@@ -61,19 +66,21 @@ onMounted(async () => {
         <el-tag type="success">{{ reviewLabels[finding.status] }}</el-tag>
       </div>
       <p v-if="finding.rule_id" class="location">规则 {{ finding.rule_id }} · {{ finding.cwe }}</p>
-      <p>{{ finding.description }}</p>
+      <p v-if="presentation"><strong>漏洞总结：</strong>{{ presentation.summary }}</p>
+      <details v-if="presentation"><summary>原始调查与描述（保留供追溯）</summary><p>{{ finding.description }}</p></details>
+      <p v-else>{{ finding.description }}</p>
       <h2>修复建议</h2>
-      <p>{{ finding.recommendation }}</p>
+      <p>{{ presentation?.recommendation ?? finding.recommendation }}</p>
     </section>
     <section class="panel">
       <h2>代码证据</h2>
-      <div v-for="item in finding.evidence" :key="item.file_path + ':' + item.line">
-        <span class="location">{{ item.file_path }}:{{ item.line }}</span>
+      <details v-for="(item,index) in finding.evidence" :key="item.file_path + ':' + item.line" :open="index===0">
+        <summary class="location">{{ item.file_path }}:{{ item.line }}</summary>
         <pre class="code">{{ item.snippet }}</pre>
-      </div>
+      </details>
     </section>
     <ContextExplorer v-if="scan && finding.engine !== 'mock'" :job-id="scan.id" :status="scan.context_status" :finding-id="finding.id" />
-    <AgentAudits v-if="finding.engine !== 'mock'" :job-id="finding.job_id" :ready="true" :finding-id="finding.id" />
+    <details v-if="finding.engine !== 'mock'"><summary>原始 AI 调查记录</summary><AgentAudits :job-id="finding.job_id" :ready="true" :finding-id="finding.id" /></details>
     <VerificationPanel v-if="finding.engine !== 'mock'" :finding-id="finding.id" :review-status="finding.status" />
     <section class="panel">
       <h2>人工审核</h2>

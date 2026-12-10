@@ -55,3 +55,7 @@ class FindingPublicationGateway:
         if finding is None:
             raise V2Error("published_finding_missing")
         return finding_detail(self.session, finding).model_dump(mode="json")
+
+    def statuses(self, identifiers):
+        return {identifier: status.value for identifier, status in self.session.execute(
+            select(Finding.id, Finding.status).where(Finding.id.in_(identifiers)))} if identifiers else {}

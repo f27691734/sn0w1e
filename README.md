@@ -1,5 +1,7 @@
 # AI Security Audit Platform
 
+最新结果展示更新：参见 [中文风险摘要、结果分组与可导航报告](docs/agent-v2/results-and-reports.md)。已有 V2 审计可复用原结果重新生成中文报告，原始分析与人工审核保留。
+
 Agent V2 累计实现 R0–R7：独立项目编排、全量基础审计、五驱动主动探索、双向上下文、独立挑战、误报反思、CVSS 3.1、人工审核、双报告和持久化并发恢复。默认保留 V1，使用配置显式选择 V2。参见 [架构与实现](docs/agent-v2/r4-r7.md)、[累计升级与启动教程](docs/agent-v2/local-upgrade-r7.md)、[验收报告](docs/agent-v2/r4-r7-acceptance.md)、[阶段进度与归并异常](docs/agent-v2/observability.md)。本地安装情况与历次确认见[本地部署状态](docs/agent-v2/local-deployment-status.md)。
 
 内部代码安全审计平台。Phase 6 支持五语言静态扫描、结构化上下文、OpenAI 兼容 AI 调查、人工审核、四格式报告，以及可选授权隔离 Harness 验证。保留 Mock 与协议演示模式。

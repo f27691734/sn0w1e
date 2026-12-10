@@ -27,7 +27,7 @@ async function inspect(run: AgentRun) {
   error.value = ''
   try {
     const [result, logs] = await Promise.all([
-      get<AgentAssessment[]>('/agent-runs/' + run.id + '/assessments'),
+      run.engine_version === 'v2' ? Promise.resolve([] as AgentAssessment[]) : get<AgentAssessment[]>('/agent-runs/' + run.id + '/assessments'),
       run.engine_version === 'v2' ? Promise.resolve([] as ScanEvent[]) : get<ScanEvent[]>('/agent-runs/' + run.id + '/events'),
     ])
     if (stamp !== generation) return
@@ -119,6 +119,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
       <template v-if="selected">
         <h3>{{ agentStatusLabels[selected.status] }} · {{ selected.provider }} / {{ selected.model }}</h3>
         <p class="subtitle">模型调用 {{ selected.model_calls }} · 工具调用 {{ selected.tool_calls }}</p>
+        <p v-if="selected.report_model_calls" class="subtitle">其中 {{ selected.report_model_calls }} 次为已提交的报告中文转换调用。</p>
         <p v-if="selected.summary && selected.engine_version !== 'v2'">{{ selected.summary }}</p>
         <el-alert v-if="selected.error" class="error" :title="selected.error" type="error" :closable="false" />
         <el-alert v-for="warning in selected.warnings" :key="warning" class="error" :title="warning" type="warning" :closable="false" />
@@ -128,7 +129,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
       </template>
     </template>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
-    <p v-if="!assessments.length" class="subtitle">暂无分析结果。</p>
+    <p v-if="!assessments.length && (findingId || selected?.engine_version !== 'v2')" class="subtitle">暂无分析结果。</p>
     <article v-for="item in assessments" :key="item.id" class="flow-evidence">
       <div class="actions"><strong>{{ verdictLabels[item.verdict] }}</strong><el-tag>{{ severityLabels[item.severity] }}</el-tag><span>模型置信度 {{ Math.round(item.confidence * 100) }}%</span></div>
       <p>{{ item.rationale }}</p><p>建议 {{ item.recommendation }}</p>

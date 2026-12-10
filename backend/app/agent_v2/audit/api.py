@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
+from pydantic import TypeAdapter, ValidationError
 
 from app.db import get_session
 from app.schemas import Envelope
@@ -23,6 +24,9 @@ from .tasks import control, evolve, add_task
 from .reporting import freeze_reports
 from .quality import evaluate, QualityResult
 from .progress import progress, diagnostics, AuditProgress, DiagnosticPage
+from .results import results, result_cards, Group, ResultPage
+from ..contracts import SourceEvidence
+from ..models import EvidenceRecord
 
 
 router = APIRouter()
@@ -171,11 +175,55 @@ def reflections(run_id: UUID, session=Depends(get_session), after: UUID | None =
         for row in session.scalars(query.order_by(ReflectionRecord.id).limit(limit))])
 
 
+@router.get("/runs/{run_id}/results")
+def result_list(run_id: UUID, response: Response, session=Depends(get_session),
+        group: Group = "risk", offset: Annotated[int, Query(ge=0)] = 0, limit: Limit = 20,
+        q: Annotated[str, Query(max_length=120)] = "") -> Envelope[ResultPage]:
+    require_project(session, run_id)
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data=results(session, run_id, group, offset, limit, q))
+
+
+@router.get("/runs/{run_id}/results/{claim_id}")
+def result_detail(run_id: UUID, claim_id: UUID, response: Response, session=Depends(get_session)) -> Envelope[dict]:
+    require_project(session, run_id)
+    row = session.get(AuditClaim, str(claim_id))
+    if row is None or row.run_id != str(run_id):
+        raise HTTPException(404, "Result not found in this audit.")
+    response.headers["Cache-Control"] = "no-store"
+    claim = ClaimOutput.model_validate(row.claim)
+    challenge = session.scalar(select(ChallengeRecord).where(ChallengeRecord.claim_id == row.id, ChallengeRecord.run_id == str(run_id)))
+    return Envelope(data={"view": next(card.model_dump(mode="json") for card in result_cards(session, run_id) if str(card.id) == str(claim_id) or row.finding_id and str(card.finding_id) == row.finding_id),
+        "original": claim.model_dump(mode="json"), "paths": row.paths,
+        "evidence": [{"id": str(key), "source": SourceEvidence.model_validate(session.get(EvidenceRecord, str(key)).source).model_dump(mode="json")} for key in claim.evidence_ids],
+        "challenge": ChallengeOutput.model_validate(challenge.result).model_dump(mode="json") if challenge else None})
+
+
+@router.get("/finding-presentations")
+def finding_presentations(response: Response, ids: Annotated[str, Query(max_length=4000)], session=Depends(get_session)) -> Envelope[dict]:
+    try:
+        identifiers = TypeAdapter(list[UUID]).validate_python(ids.split(","))
+        if not 1 <= len(identifiers) <= 100:
+            raise ValueError()
+    except (ValueError, ValidationError):
+        raise HTTPException(422, "Supply between 1 and 100 finding IDs.") from None
+    wanted = {str(key) for key in identifiers}
+    runs = session.scalars(select(AuditClaim.run_id).where(AuditClaim.finding_id.in_(wanted)).distinct())
+    views = {}
+    for run in runs:
+        for card in result_cards(session, run):
+            if str(card.finding_id) in wanted:
+                views.setdefault(str(card.finding_id), card.model_dump(mode="json"))
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data=views)
+
+
 @router.get("/runs/{run_id}/reports")
 def reports(run_id: UUID, session=Depends(get_session)) -> Envelope[list[dict]]:
     require_project(session, run_id)
-    return Envelope(data=[{"id": row.id, "kind": row.kind, "result_version": row.document["result_version"], "artifacts": row.artifacts}
-        for row in session.scalars(select(AuditReport).where(AuditReport.run_id == str(run_id)).order_by(AuditReport.kind))])
+    return Envelope(data=[{"id": row.id, "kind": row.kind, "result_version": row.document["result_version"], "artifacts": row.artifacts,
+        "language_status": row.document.get("presentation", {}).get("status", "legacy"), "created_at": row.created_at}
+        for row in session.scalars(select(AuditReport).where(AuditReport.run_id == str(run_id)).order_by(AuditReport.created_at.desc(), AuditReport.kind))])
 
 
 @router.post("/runs/{run_id}/reports", status_code=202)

@@ -17,6 +17,7 @@ Use concern, no_issue_observed, needs_context or not_applicable. Absence in a fr
 Threat-model patterns can be assumptions; they do not prove reachability, authorization or control effectiveness.
 Return JSON only: {schema_version:'1.0',checklist_version:'r3-baseline-v1',run_id,unit_id,simulation,checks:[{check_id,assessment,rationale,evidence_id}]}.
 Copy identifiers only from the request. Do not output paths, line numbers, findings, severity, or human review decisions.
+Write rationale in Simplified Chinese. Keep JSON keys, enum values, identifiers and code/API names unchanged. Distinguish security implications from ordinary code quality or framework conventions.
 """
 
 
@@ -75,7 +76,7 @@ def baseline_model(mode: str) -> BaselineModelGateway:
             raise ValueError("A real baseline needs an OpenAI-compatible provider.")
         # Credentials may rotate; endpoint/protocol/model changes require a new run.
         public = {"config": config.model_dump(mode="json", exclude={"api_key"}),
-                  "protocol": "r3-baseline-v1", "prompt": "r3-baseline-prompt-v1"}
+                  "protocol": "r3-baseline-v1", "prompt": PROMPT}
         identity = ModelIdentity(provider="openai", model=config.model, simulation=False,
             config_digest=hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest())
         return BaselineModelGateway(identity, OpenAIAdapter(config))

@@ -118,17 +118,25 @@ def lines(document):
 
 
 def render_html(document):
+    if getattr(document, "v2", None) is not None:
+        from .v2_render import render_html as render_v2
+        return render_v2(document.v2)
+    content = list(lines(document))
     pieces = ["""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>代码安全审计报告</title><style>
 body{font-family:system-ui,sans-serif;max-width:1050px;margin:40px auto;padding:0 24px;color:#19263f;line-height:1.65}h1,h2,h3{break-after:avoid}h2{border-bottom:1px solid #d9e0eb;padding-bottom:8px;margin-top:32px}p,pre{overflow-wrap:anywhere}pre{background:#f4f6fa;border:1px solid #d9e0eb;padding:14px;white-space:pre-wrap;font-family:ui-monospace,monospace}.warning{border-left:4px solid #c78b16;background:#fff8e8;padding:10px} @media print{body{margin:0;max-width:none}pre{break-inside:auto}}
 </style></head><body>"""]
-    for kind, text in lines(document):
+    headings = [(index, text) for index, (kind, text) in enumerate(content) if kind in {"h2", "h3"}]
+    pieces.append('<nav aria-label="报告目录"><h2>报告目录</h2><ul>' + ''.join(
+        f'<li><a href="#section-{index}">{escape(str(text), quote=True)}</a></li>' for index, text in headings) + '</ul></nav>')
+    for index, (kind, text) in enumerate(content):
         safe = escape(str(text), quote=True)
         if kind == "code":
             pieces.append("<pre>" + safe + "</pre>")
         elif kind == "warning":
             pieces.append('<p class="warning">' + safe + "</p>")
         else:
-            pieces.append(f"<{kind}>" + safe.replace("\n", "<br>") + f"</{kind}>")
+            anchor = f' id="section-{index}"' if kind in {"h2", "h3"} else ""
+            pieces.append(f"<{kind}{anchor}>" + safe.replace("\n", "<br>") + f"</{kind}>")
     return "".join(pieces) + "</body></html>"
 
 
@@ -153,7 +161,8 @@ def render_pdf(document, destination):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, PageBreak
+    from reportlab.platypus.tableofcontents import TableOfContents
     name = register_font()
     class BoundedCanvas(Canvas):
         def showPage(self):
@@ -164,7 +173,11 @@ def render_pdf(document, destination):
                                   wordWrap="CJK", splitLongWords=True, spaceAfter=6, keepWithNext=kind.startswith("h"))
               for kind, size in {"h1": 21, "h2": 15, "h3": 11, "p": 9, "warning": 9, "code": 8}.items()}
     styles["warning"].textColor = colors.HexColor("#855c14")
-    story = []
+    toc = TableOfContents()
+    toc.levelStyles = [ParagraphStyle(f"TOC{level}", fontName=name, fontSize=10 if level == 0 else 9,
+        leading=15, wordWrap="CJK", leftIndent=level * 12, firstLineIndent=0, spaceBefore=4) for level in range(3)]
+    story = [Paragraph("报告目录（点击页码跳转）", styles["h2"]), toc, PageBreak()]
+    heading = 0
     for kind, text in lines(document):
         clean = "".join(char if ord(char) >= 32 or char in "\n\t" else "�" for char in str(text))
         # Bounded paragraphs handle hostile long lines and can split over pages.
@@ -173,7 +186,11 @@ def render_pdf(document, destination):
             if kind == "code":
                 # Paragraph markup collapses ordinary spaces; code indentation is evidence.
                 chunk = chunk.replace(" ", "&#160;")
-            story.append(Paragraph(chunk or " ", styles[kind]))
+            paragraph = Paragraph(chunk or " ", styles[kind])
+            if kind in {"h1", "h2", "h3"} and start == 0:
+                paragraph.audit_heading = (int(kind[1]) - 1, clean, f"section-{heading}")
+                heading += 1
+            story.append(paragraph)
         if kind == "code":
             story.append(Spacer(1, 5))
     def footer(canvas, doc):
@@ -182,6 +199,13 @@ def render_pdf(document, destination):
         canvas.drawString(36, 20, document.report_id)
         canvas.drawRightString(A4[0] - 36, 20, str(doc.page))
         canvas.restoreState()
-    SimpleDocTemplate(str(destination), pagesize=A4, topMargin=36, bottomMargin=36,
-                      leftMargin=36, rightMargin=36, title="代码安全审计报告", author="AI Security Audit Platform").build(
+    class NavigableDocument(SimpleDocTemplate):
+        def afterFlowable(self, flowable):
+            if hasattr(flowable, "audit_heading"):
+                level, text, key = flowable.audit_heading
+                self.canv.bookmarkPage(key)
+                self.canv.addOutlineEntry(text[:200], key, level=level, closed=level > 0)
+                self.notify("TOCEntry", (level, escape(text), self.page, key))
+    NavigableDocument(str(destination), pagesize=A4, topMargin=36, bottomMargin=36,
+                      leftMargin=36, rightMargin=36, title="代码安全审计报告", author="AI Security Audit Platform").multiBuild(
                           story, onFirstPage=footer, onLaterPages=footer, canvasmaker=BoundedCanvas)

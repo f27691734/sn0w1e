@@ -113,6 +113,22 @@ def _advance(session, row, state):
         version = f"{state.run_id}:{state.revision}"
         add_task(session, row.id, "report_snapshot:" + version, "report", {"action": "freeze", "result_version": version})
     elif state.phase == "report":
+        # Localization is bounded to one batch per leased task. Only schedule
+        # rendering after every batch has committed; never render a partial race.
+        freeze = session.scalar(select(AuditTask).where(AuditTask.run_id == row.id,
+            AuditTask.kind == "report", AuditTask.payload["action"].as_string() == "freeze")
+            .order_by(AuditTask.created_at.desc()).limit(1))
+        version = (freeze.checkpoint.get("result") or {}).get("result_version") if freeze else None
+        added = False
+        if version:
+            for report in session.scalars(select(AuditReport).where(AuditReport.run_id == row.id, AuditReport.result_version == version)):
+                key = "report:" + report.id
+                exists = session.scalar(select(AuditTask.id).where(AuditTask.run_id == row.id, AuditTask.key == key))
+                if not exists:
+                    add_task(session, row.id, key, "report", {"report_id": report.id})
+                    added = True
+        if added:
+            return state
         result = summary(session, state)
         complete = not result.tasks_failed and (result.coverage_complete or state.identity.simulation)
         state = evolve(state, phase="done", status=RunStatus.completed if complete else RunStatus.incomplete, result=result)
@@ -179,15 +195,50 @@ class TaskProcessor:
             from ..gateways.report import ReportGateway
             record(session, state, EventKind.requested, EventDetail(operation="report", target_id=task.id))
             if task.payload.get("action") == "freeze":
+                from ..gateways.presentation import translation_batches
                 freeze_reports(session, state, task.payload["result_version"])
                 for item in session.scalars(select(AuditReport).where(AuditReport.run_id == task.run_id,
                         AuditReport.result_version == task.payload["result_version"])):
-                    add_task(session, task.run_id, "report:" + item.id, "report", {"report_id": item.id})
+                    batches = list(translation_batches(item.document, max(2000, state.request.context_byte_budget - 4000)))
+                    document = dict(item.document)
+                    document["presentation"] = {"entries": {}, "errors": {}, "batches": len(batches),
+                        "status": "pending" if batches else "not_needed"}
+                    item.document = document
+                    for index, identifiers in enumerate(batches):
+                        add_task(session, task.run_id, f"report-localize:{item.id}:{index}", "report",
+                            {"action": "localize", "report_id": item.id, "batch": index, "claim_ids": identifiers})
                 record(session, state, EventKind.returned, EventDetail(operation="report", target_id=task.id))
                 return True, TaskCheckpoint(result={"result_version": task.payload["result_version"]})
             report = session.get(AuditReport, task.payload["report_id"])
             if report is None or report.run_id != task.run_id:
                 raise V2Error("audit_report_scope_invalid")
+            if task.payload.get("action") == "localize":
+                from ..gateways.presentation import PresentationGateway
+                cleaned, failure = {}, None
+                try:
+                    cleaned = PresentationGateway.translate(report.document, task.payload["claim_ids"], self.model,
+                        state.request.context_byte_budget, lambda kind, detail: record(session, state, kind, detail),
+                        recorder(session, task, self.model))
+                except Exception as exc:
+                    failure = exc.code if isinstance(exc, V2Error) else "report_translation_failed"
+                # Merge under the report lock after the network call. Different
+                # batches can run concurrently without overwriting each other.
+                report = session.scalar(select(AuditReport).where(AuditReport.id == report.id)
+                    .with_for_update().execution_options(populate_existing=True))
+                document = dict(report.document)
+                presentation = dict(document["presentation"])
+                presentation["entries"] = {**presentation["entries"], **cleaned}
+                errors = dict(presentation["errors"])
+                if failure:
+                    errors[str(task.payload["batch"])] = failure
+                presentation["errors"] = errors
+                presentation["status"] = "partial" if errors else "completed"
+                presentation["translator"] = {"provider": self.model.identity.provider, "model": self.model.identity.model}
+                document["presentation"] = presentation
+                report.document = document
+                record(session, state, EventKind.gateway_failed if failure else EventKind.returned,
+                    EventDetail(operation="report", target_id=task.id, error_code=failure))
+                return True, TaskCheckpoint(result={"localized": len(cleaned), "error_code": failure})
             if not report.artifacts:
                 gateway = self.report_gateway or ReportGateway()
                 key, artifacts = gateway.render(report.document)
