@@ -30,6 +30,10 @@ def timestamp(value):
 
 def lines(document):
     """Shared, plain-text report content. Renderers alone decide presentation."""
+    if getattr(document, "v2", None) is not None:
+        from .v2_render import lines as v2_lines
+        yield from v2_lines(document.v2)
+        return
     yield "h1", "代码安全审计报告"
     yield "h2", document.project["name"]
     yield "p", "报告 " + document.report_id + " · 生成于 " + timestamp(document.generated_at)

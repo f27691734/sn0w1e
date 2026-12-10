@@ -33,6 +33,9 @@ configure_compose() {
   if [[ -f "$site_dir/compose.storage.yaml" ]]; then
     compose+=(-f "$site_dir/compose.storage.yaml")
   fi
+  if [[ -f "$site_dir/compose.agent-v2.yaml" ]]; then
+    compose+=(-f "$site_dir/compose.agent-v2.yaml")
+  fi
   if [[ -f "$site_dir/compose.expose.yaml" ]]; then
     compose+=(-f "$site_dir/compose.expose.yaml")
   fi

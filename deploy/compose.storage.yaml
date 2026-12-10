@@ -34,6 +34,7 @@ services:
   agent-worker:
     volumes:
       - ./data/uploads:/data/uploads:ro
+      - ./data/reports:/data/reports
       - ./data/tmp/agent:/tmp
     logging: *audit-logging
   frontend:

@@ -1,6 +1,7 @@
 import type { Severity } from './api'
 
 export interface AgentRun {
+  engine_version?: 'v1' | 'v2'
   id: string
   job_id: string
   status: string
@@ -40,6 +41,7 @@ export const verdictLabels: Record<string, string> = {
 }
 export const agentStatusLabels: Record<string, string> = {
   queued: '等待 Agent', running: '调查中', completed: '审计完成', failed: '审计失败',
+  paused: '已暂停', incomplete: '审计有缺口', cancelled: '已取消',
 }
 
 export interface AgentTraceSummary {

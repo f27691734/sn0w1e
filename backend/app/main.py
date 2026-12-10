@@ -16,6 +16,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .context.api import router as context_router
 from .agent.api import router as agent_router
+from .audit_dispatch import router as audit_dispatch_router
+from .agent_v2.api import router as agent_v2_router
 from .reports.api import router as reports_router
 from .verification.api import router as verification_router
 from .dashboard import dashboard
@@ -88,7 +90,9 @@ class RequestGuardMiddleware:
 app = FastAPI(title="AI Security Audit Platform", version="0.6.1", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(RequestGuardMiddleware)
 app.include_router(context_router)
+app.include_router(audit_dispatch_router)
 app.include_router(agent_router)
+app.include_router(agent_v2_router)
 app.include_router(reports_router)
 app.include_router(verification_router)
 

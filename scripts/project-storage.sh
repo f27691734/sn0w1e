@@ -11,7 +11,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 template="$script_dir/../deploy/compose.storage.yaml"
 [[ -f "$template" ]] || template="$script_dir/compose.storage.yaml"
 [[ -f "$template" ]] || { echo 'Storage template missing.' >&2; exit 1; }
-grep -Eq 'verification-runtime (storage )?expose' "$site_dir/manage.sh" || {
+grep -Eq 'verification-runtime (storage )?(agent-v2 )?expose' "$site_dir/manage.sh" || {
   echo 'Unexpected management script; no settings changed.' >&2; exit 1;
 }
 [[ ! -e "$site_dir/manage.sh.before-project-storage" && ! -L "$site_dir/manage.sh.before-project-storage" ]] || { echo 'A previous management backup exists; inspect it first.' >&2; exit 1; }

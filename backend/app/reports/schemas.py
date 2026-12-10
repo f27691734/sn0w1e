@@ -58,3 +58,4 @@ class ReportSnapshot(BaseModel):
     flows: list[dict]
     agent_runs: list[dict]
     verifications: list[dict] = Field(default_factory=list)
+    v2: dict | None = None

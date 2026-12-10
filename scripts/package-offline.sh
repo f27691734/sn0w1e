@@ -34,6 +34,7 @@ cp -R "$release_dir/application" "$output_dir/application"
 cp "$release_dir/compose.application.yaml" "$output_dir/compose.application.yaml"
 cp "$release_dir/manage.sh" "$output_dir/manage.sh"
 cp -R "$release_dir/verification" "$output_dir/verification"
+cp -R "$release_dir/AGENT-V2" "$output_dir/AGENT-V2"
 cp "$release_dir/PHASE4.md" "$release_dir/PHASE5.md" "$release_dir/PHASE6.md" "$output_dir/"
 python3 - "$output_dir" <<'PY'
 from pathlib import Path

@@ -2,6 +2,7 @@ from alembic import context
 from sqlalchemy import create_engine
 
 from app import models
+from app.agent_v2 import models as agent_v2_models  # Register independent V2 metadata.
 from app.db import database_url
 
 

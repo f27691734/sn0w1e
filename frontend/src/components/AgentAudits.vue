@@ -3,9 +3,10 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { errorMessage, formatTime, get, post, severityLabels, type ScanEvent } from '../api'
 import { agentStatusLabels, verdictLabels, type AgentAssessment, type AgentRun } from '../agent-api'
 import AgentTracePanel from './AgentTracePanel.vue'
+import AgentV2Panel from './AgentV2Panel.vue'
 
 const props = defineProps<{ jobId: string; ready: boolean; findingId?: string }>()
-const config = ref<{ provider: string; model: string; configured: boolean; mock: boolean }>()
+const config = ref<{ provider: string; model: string; configured: boolean; mock: boolean; engine_version?: string }>()
 const runs = ref<AgentRun[]>([])
 const selected = ref<AgentRun>()
 const assessments = ref<AgentAssessment[]>([])
@@ -75,6 +76,10 @@ async function start() {
 watch(() => [props.jobId, props.findingId], async () => {
   try {
     config.value = await get('/agent/config')
+    if (config.value?.engine_version === 'v2') {
+      mode.value = 'both'
+      contextBudget.value = Math.max(32000, contextBudget.value)
+    }
     await refresh()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -89,15 +94,17 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
     <template v-if="!findingId">
       <p v-if="config" class="subtitle">模型 {{ config.model || '待配置' }} · {{ config.mock ? 'Mock 工作流演示' : 'OpenAI 兼容接口' }}</p>
       <el-alert v-if="config && !config.configured" title="请在部署环境中配置模型基础地址和模型名。" type="warning" :closable="false" />
-      <p class="subtitle">调查本次静态扫描的规范发现与数据流候选，结果供人工复核。</p>
+      <p class="subtitle">{{ config?.engine_version === 'v2' ? 'V2：全量基础审计与项目级主动调查，包含独立挑战和误报反思；最终裁决由人工完成。' : '调查本次静态扫描的规范发现与数据流候选，结果供人工复核。' }}</p>
       <form class="controls" @submit.prevent="start">
-        <el-select v-model="mode" aria-label="AI 审计范围">
+        <el-select v-model="mode" aria-label="AI 审计范围" :disabled="config?.engine_version === 'v2'">
           <el-option value="both" label="全部已启用流程" />
           <el-option value="standards" label="安全规范审计" />
           <el-option value="discovery" label="漏洞候选调查" />
         </el-select>
-        <label :for="'ai-candidates-' + jobId">候选上限</label>
-        <input :id="'ai-candidates-' + jobId" v-model.number="maxCandidates" type="number" min="1" max="20" class="context-budget">
+        <template v-if="config?.engine_version !== 'v2'">
+          <label :for="'ai-candidates-' + jobId">候选上限</label>
+          <input :id="'ai-candidates-' + jobId" v-model.number="maxCandidates" type="number" min="1" max="20" class="context-budget">
+        </template>
         <label :for="'ai-budget-' + jobId">上下文预算</label>
         <input :id="'ai-budget-' + jobId" v-model.number="contextBudget" type="number" min="4096" max="64000" class="context-budget">
         <el-switch v-model="traceEnabled" aria-label="记录完整对话" active-text="记录完整对话" />
@@ -117,6 +124,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
         <el-alert v-for="warning in selected.warnings" :key="warning" class="error" :title="warning" type="warning" :closable="false" />
         <details><summary>查看 Agent 工具日志</summary><ul class="event-list"><li v-for="event in events" :key="event.id">{{ formatTime(event.created_at) }} {{ event.message }}</li></ul></details>
         <AgentTracePanel :run-id="selected.id" :enabled="selected.trace_enabled" :status="selected.status" />
+        <AgentV2Panel v-if="selected.engine_version === 'v2'" :run-id="selected.id" :status="selected.status" @updated="refresh" />
       </template>
     </template>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />

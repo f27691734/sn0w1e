@@ -5,6 +5,12 @@ services:
       AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
       AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
+      AUDIT_AGENT_ENGINE: ${AUDIT_AGENT_ENGINE:-v1}
+      AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
+      AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
+      AUDIT_LLM_MAX_OUTPUT_TOKENS: ${AUDIT_LLM_MAX_OUTPUT_TOKENS:-3000}
+      AUDIT_LLM_JSON_MODE: ${AUDIT_LLM_JSON_MODE:-false}
+      AUDIT_LLM_CA_BUNDLE: ${AUDIT_LLM_CA_BUNDLE:-}
       AUDIT_VERIFICATION_CONFIG: /etc/audit-verification/config.json
       AUDIT_VERIFICATION_OPERATOR_TOKEN: ${AUDIT_VERIFICATION_OPERATOR_TOKEN:-}
     volumes:
@@ -20,8 +26,12 @@ services:
       - ./application/backend:/app:ro
       - reports:/data/reports
   agent-worker:
+    command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "agent", "--concurrency=${AUDIT_AGENT_WORKER_CONCURRENCY:-2}", "--beat", "--schedule=/tmp/agent-v2-beat.db", "--loglevel=INFO", "--hostname=agent@%h"]
     environment:
       AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_REPORT_ROOT: /data/reports
+      AUDIT_PDF_FONT: ${AUDIT_PDF_FONT:-}
+      AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
       AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
       AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
@@ -38,6 +48,7 @@ services:
     volumes:
       - ./application/backend:/app:ro
       - uploads:/data/uploads:ro
+      - reports:/data/reports
   frontend:
     ports: !override
       - "${AUDIT_BIND_ADDRESS:-0.0.0.0}:${AUDIT_PORT:-8089}:80"
