@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Internal-model Core/artifact smoke in a disposable database; not audit-quality acceptance."""
+"""Internal-model Phase 1 / Core / artifact validation in a disposable database; no vulnerability-quality claim."""
 import argparse
 from io import BytesIO
 import json
@@ -17,7 +17,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--protocol',choices=['native','json_actions'],default='native')
     parser.add_argument('--report',type=Path,default=Path('security-agent-model-smoke.json'))
-    parser.add_argument('--scope',choices=['core_probe','artifact_contract'],default='artifact_contract')
+    parser.add_argument('--scope',choices=['core_probe','artifact_contract','information_collection'],default='information_collection')
+    parser.add_argument('--archive',type=Path,help='Optional local project ZIP; processed in a disposable database only')
     parser.add_argument('--artifacts',type=Path,help='New output directory for verified or failed artifact revisions')
     args=parser.parse_args()
     if os.getenv('AUDIT_LLM_PROVIDER')!='openai':
@@ -46,23 +47,25 @@ def main():
         with ZipFile(archive,'w') as output:
             output.writestr('README.md','Synthetic Core protocol fixture; contains no private business source.')
             output.writestr('service.py','def declared_only(value):\n return value\n')
-        archive.seek(0);stored=storage.save(archive)
+        output_archive=args.archive.open('rb') if args.archive else archive
+        output_archive.seek(0);stored=storage.save(output_archive)
+        if args.archive:output_archive.close()
         with factory.begin() as session:
             gateway=RepositoryGateway(session,storage)
             snapshot=gateway.accept_upload(stored,'Real model Core protocol smoke')
             request=OperationRequest(snapshot_id=snapshot.id,execution_mode='model',execution_kind=args.scope,
-                task_description='这是引擎协议测试。必须通过元数据工具获取来源，不得读取普通函数体。artifact_contract 模式必须调用 write_artifact 按当前契约生成全部真实 Markdown 并引用已交付 source:// 来源，最后提交完整 StageSubmission。不能宣称项目审计完成。',
-                policy={'trace_enabled':True,'max_model_attempts':48,'max_iterations':32,'max_tool_calls':128,'context_bytes':64000})
+                task_description='当前范围由execution_kind决定。information_collection要求真实LLM元数据研判、统一Project Profile和五份来源明确的Markdown，禁止漏洞判断。其他模式是引擎协议测试。必须通过元数据工具获取来源，不得读取普通函数体。artifact_contract 模式必须调用 write_artifact 按当前契约生成全部真实 Markdown 并引用已交付 source:// 来源，最后提交完整 StageSubmission。不能宣称项目审计完成。',
+                policy={'trace_enabled':True,'max_model_attempts':192,'max_iterations':48,'max_tool_calls':256,'context_bytes':96000})
             model=configured_model('model',request.policy)
             row=create(session,gateway,model,request)
-        for _ in range(64):
+        for _ in range(512):
             state=step(factory,row.id,storage,model)
             if state.status not in {'queued','running'}:break
         with factory() as session:
             events=session.scalars(select(Event).where(Event.operation_id==row.id).order_by(Event.id)).all()
             work=session.scalar(select(WorkItem).where(WorkItem.operation_id==row.id))
             returned=[event for event in events if event.kind=='tool_returned' and event.payload['status'] in {'complete','paginated'}]
-            expected='artifacts_validated' if args.scope=='artifact_contract' else 'awaiting_artifact_validation'
+            expected={'artifact_contract':'artifacts_validated','information_collection':'phase_1_completed','core_probe':'awaiting_artifact_validation'}[args.scope]
             passed=state.status==expected and state.model_attempts>=2 and len(returned)>=2
             artifact_rows=session.scalars(select(ArtifactRecord).where(ArtifactRecord.operation_id==row.id)).all()
             artifact_summary=[]
@@ -80,7 +83,7 @@ def main():
                 'artifacts':artifact_summary,'artifact_manifest_id':str(state.artifact_manifest_id) if state.artifact_manifest_id else None,
                 'protocol':args.protocol,'model':state.identity.model,'status':state.status.value,'error_code':state.error_code,
                 'model_attempts':state.model_attempts,'successful_tool_returns':len(returned),'checkpoint_saved':bool(work.checkpoint),
-                'stage_completed':False,'events':[{'kind':event.kind,'simulation':event.simulation,'payload':event.payload} for event in events]}
+                'stage_completed':state.status=='phase_1_completed','project_profile':work.recon_state.get('profile'),'recon_tasks':work.recon_state.get('tasks',[]),'vulnerability_audit_performed':False,'events':[{'kind':event.kind,'simulation':event.simulation,'payload':event.payload} for event in events]}
         engine.dispose()
     args.report.parent.mkdir(parents=True,exist_ok=True)
     args.report.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')

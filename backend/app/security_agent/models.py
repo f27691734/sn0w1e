@@ -29,6 +29,7 @@ class WorkItem(Base):
     status: Mapped[str] = mapped_column(String(40), index=True)
     checkpoint: Mapped[dict] = mapped_column(JSON, default=dict)
     artifact_state: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    recon_state: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     generation: Mapped[int] = mapped_column(default=0)
     recoveries: Mapped[int] = mapped_column(default=0)
     active_seconds: Mapped[float] = mapped_column(default=0.0)

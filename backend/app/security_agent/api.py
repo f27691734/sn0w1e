@@ -96,12 +96,16 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     row = require(session, operation_id)
     work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(read(row).phase)))
     response.headers["Cache-Control"] = "no-store"
+    completed = bool(work.recon_state.get("phase_completed")) and read(row).status == "phase_1_completed"
     return Envelope(data={"id": row.id, "state": read(row).model_dump(mode="json"),
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
             "artifact_repair_count": work.artifact_state.get("repair_count", 0),
             "artifact_errors": work.artifact_state.get("issues", [])},
-        "stage_completed": False, "artifact_engine_available": read(row).artifact_contract_hash is not None,
+        "stage_completed": completed, "vulnerability_audit_performed": False,
+        "recon_tasks": {"total": len(work.recon_state.get("tasks", [])), "complete": len(work.recon_state.get("completed_task_ids", [])),
+            "failed": sum(t["status"] == "failed" for t in work.recon_state.get("tasks", []))},
+        "artifact_engine_available": read(row).artifact_contract_hash is not None,
         "artifact_contract_validated": read(row).artifact_manifest_id is not None})
 
 
@@ -198,5 +202,76 @@ def artifact_manifest(operation_id: UUID, response: Response, session=Depends(ge
     except AgentError as exc:
         raise HTTPException(409, exc.code) from None
     response.headers["Cache-Control"] = "no-store"
-    return Envelope(data={"manifest": manifest.model_dump(mode="json"), "stage_completed": False,
+    return Envelope(data={"manifest": manifest.model_dump(mode="json"), "stage_completed": state.status == "phase_1_completed",
         "validation_scope": "artifact_contract", "product_audit_performed": False})
+
+
+def recon_workspace(session,operation_id):
+    from .artifacts.store import ArtifactStore
+    from .artifacts.workspace import ArtifactWorkspace
+    from .core.skill_loader import SkillLoader
+    from .phase1.workspace import ReconWorkspace
+    state=read(require(session,operation_id))
+    if state.request.execution_kind!='information_collection':raise HTTPException(409,'Not a Phase 1 operation.')
+    work=session.scalar(select(WorkItem).where(WorkItem.operation_id==str(operation_id),WorkItem.phase==1))
+    if not work.recon_state:raise HTTPException(409,'Metadata collection has not started.')
+    return ReconWorkspace(ArtifactWorkspace(session,ArtifactStore(),state,work,SkillLoader()),None)
+
+
+@router.get('/operations/{operation_id}/phase-1')
+def project_profile(operation_id:UUID,response:Response,session=Depends(get_session)) -> Envelope[dict]:
+    try:
+        recon=recon_workspace(session,operation_id);cache=recon.cache()
+    except AgentError as exc:raise HTTPException(409,exc.code) from None
+    response.headers['Cache-Control']='no-store'
+    return Envelope(data={'summary':cache['summary'],'history':cache['history'],
+        'project_profile':recon.state.profile.model_dump(mode='json') if recon.state.profile else None,
+        'stage_completed':recon.state.phase_completed and recon.operation.status=='phase_1_completed','vulnerability_audit_performed':False,
+        'simulation':recon.operation.identity.simulation})
+
+
+@router.get('/operations/{operation_id}/phase-1/tasks')
+def recon_tasks(operation_id:UUID,response:Response,session=Depends(get_session),
+        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=50)]=20) -> Envelope[dict]:
+    recon=recon_workspace(session,operation_id)
+    response.headers['Cache-Control']='no-store'
+    return Envelope(data={'items':[task.model_dump(mode='json') for task in recon.state.tasks[cursor:cursor+limit]],
+        'total':len(recon.state.tasks),'next_cursor':cursor+limit if cursor+limit<len(recon.state.tasks) else None})
+
+
+@router.get('/operations/{operation_id}/phase-1/files')
+def recon_files(operation_id:UUID,response:Response,session=Depends(get_session),
+        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=100)]=50) -> Envelope[dict]:
+    try:
+        recon=recon_workspace(session,operation_id);files=recon.cache()['files']
+    except AgentError as exc:raise HTTPException(409,exc.code) from None
+    response.headers['Cache-Control']='no-store'
+    return Envelope(data={'items':files[cursor:cursor+limit],'total':len(files),
+        'next_cursor':cursor+limit if cursor+limit<len(files) else None})
+
+
+@router.post('/operations/{operation_id}/phase-1/tasks/{task_id}/retry',status_code=202)
+def retry_recon_task(operation_id:UUID,task_id:UUID,session=Depends(get_session)) -> Envelope[dict]:
+    from .core.operation import save
+    from .core.state import evolve,OperationStatus
+    from .observability.events import event
+    # Reuse the same operation lock as cancellation/admission. Only the named
+    # failed task is reset; completed tasks, original events and budgets survive.
+    row=session.scalar(select(Operation).where(Operation.id==str(operation_id)).with_for_update())
+    if row is None:raise HTTPException(404,'Operation not found.')
+    state=read(row)
+    if state.status!='paused' or state.error_code!='recon_tasks_incomplete':raise HTTPException(409,'Retry requires a paused task failure.')
+    recon=recon_workspace(session,operation_id)
+    task=next((t for t in recon.state.tasks if t.task_id==task_id),None)
+    if task is None:raise HTTPException(404,'Task not found in this operation.')
+    if task.status!='failed':raise HTTPException(409,'Only a failed task may be retried.')
+    from uuid import uuid4
+    previous_session=task.session_id
+    recon.task_update(task,status='pending',session_id=uuid4(),error_code=None)
+    recon.update(delivered_fact_indexes=tuple(index for index in recon.state.delivered_fact_indexes if not task.first<=index<task.end))
+    recon.save();recon.work.status='pending';recon.work.checkpoint={}
+    save(row,evolve(state,status=OperationStatus.running,error_code=None))
+    event(session,read(row),'recon_task_retry_requested',{'task_id':str(task_id),'previous_session_id':str(previous_session),
+        'budgets_reset':False,'completed_tasks_preserved':True})
+    session.commit()
+    return Envelope(data={'task_id':str(task_id),'dispatched':dispatch(operation_id)})

@@ -1,6 +1,6 @@
 # AI Security Audit Platform
 
-正在按照新任务书独立重写 Security Agent，上传后直接启动 AI 流程，不以静态扫描为前置条件。当前已交付 Agent Core 与 Artifact Engine，尚不能替代完整审计；见[重写状态、开发运行与分批验收](docs/security-agent/README.md)。以下 V1/V2 内容为保留的历史实现说明。
+正在按照新任务书独立重写 Security Agent，上传后直接启动 AI 流程，不以静态扫描为前置条件。当前已交付 Agent Core、Artifact Engine 与 Phase 1 信息收集工程闭环，真实内部模型语义待验收，Phase 2/3 未实现，尚不能替代完整审计；见[重写状态、开发运行与分批验收](docs/security-agent/README.md)。以下 V1/V2 内容为保留的历史实现说明。
 
 最新结果展示更新：参见 [中文风险摘要、结果分组与可导航报告](docs/agent-v2/results-and-reports.md)。已有 V2 审计可复用原结果重新生成中文报告，原始分析与人工审核保留。
 

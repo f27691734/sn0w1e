@@ -36,7 +36,7 @@ def create(session, repository, model, request, loader=None):
     state = OperationState(operation_id=identifier, session_id=session_id, project_id=snapshot.project_id,
         snapshot_id=snapshot.snapshot_id, snapshot_sha256=snapshot.sha256, request=request,
         identity=model.identity, skill_hash=loader.fingerprint(1))
-    if request.execution_kind == "artifact_contract":
+    if request.execution_kind in {"artifact_contract", "information_collection"}:
         from ..artifacts.contract_loader import contract
         _, digest = contract(loader, state.phase)
         state = evolve(state, artifact_contract_hash=digest)
@@ -124,9 +124,11 @@ def control(session, identifier, action):
         if state.error_code == "artifact_contract_failed":
             raise AgentError("artifact_manual_intervention_required")
         work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(state.phase)))
-        target = OperationStatus(work.status) if work.status in {"awaiting_artifact_validation", "artifacts_validated"} else OperationStatus.running
+        if work.status == "paused":
+            raise AgentError("recon_manual_intervention_required")
+        target = OperationStatus(work.status) if work.status in {"awaiting_artifact_validation", "artifacts_validated", "phase_1_completed"} else OperationStatus.running
     elif action == "cancel" and state.status in {OperationStatus.queued, OperationStatus.running, OperationStatus.paused,
-            OperationStatus.awaiting_artifact_validation, OperationStatus.artifacts_validated}:
+            OperationStatus.awaiting_artifact_validation, OperationStatus.artifacts_validated, OperationStatus.phase_1_completed}:
         target = OperationStatus.cancelled
         for work in session.scalars(select(WorkItem).where(WorkItem.operation_id == row.id)):
             work.status, work.owner, work.lease_until = "cancelled", None, None

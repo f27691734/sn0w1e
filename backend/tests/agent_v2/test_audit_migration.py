@@ -99,7 +99,7 @@ def test_r7_cumulative_upgrade_real_runtime_and_data_loss_guard(tmp_path, previo
             assert session.get(AuditRun, audit.id).status == "completed"
             assert session.execute(select(FindingReview)).all()
         with engine.connect() as connection:
-            assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+            assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0015"
             if target == "sqlite":
                 assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:

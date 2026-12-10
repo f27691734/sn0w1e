@@ -1,4 +1,4 @@
-"""Explicit development runner; stops at the artifact validation boundary."""
+"""Explicit development runner; stops after Phase 1, never enters Phase 2."""
 import argparse
 import json
 from uuid import UUID
@@ -28,7 +28,7 @@ def main():
         if state.status not in {"queued", "running"}:
             break
     print(json.dumps(state.model_dump(mode="json"), ensure_ascii=False))
-    return 1 if state.status == "failed" else 0
+    return 0 if state.status in {"phase_1_completed", "artifacts_validated", "awaiting_artifact_validation"} else 1
 
 
 if __name__ == "__main__":

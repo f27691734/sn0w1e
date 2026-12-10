@@ -59,7 +59,7 @@ def test_incremental_artifact_upgrade_preserves_core_checkpoint_and_blocks_loss(
             assert session.get(WorkItem,work_id).artifact_state=={}
             assert session.get(Operation,str(state.operation_id)).state==state.model_dump(mode='json')
             assert session.scalar(select(ArtifactRecord)) is None and session.scalar(select(ManifestRecord)) is None
-        request=OperationRequest(snapshot_id=snapshot.id)
+        request=OperationRequest(snapshot_id=snapshot.id,execution_kind="artifact_contract")
         with factory.begin() as session:
             current=create(session,RepositoryGateway(session,repository[1]),model,request)
         result=drain((factory,repository[1],snapshot),current.id,model)

@@ -65,5 +65,5 @@ def test_downgrade_preserves_nonempty_new_core_store(tmp_path):
     assert set(inspect(engine).get_table_names())==before
     with engine.connect() as connection:
         assert connection.exec_driver_sql('SELECT id FROM security_agent_operations').all()==[('o',)]
-        assert connection.exec_driver_sql('SELECT version_num FROM alembic_version').scalar_one()=='0014'
+        assert connection.exec_driver_sql('SELECT version_num FROM alembic_version').scalar_one()=='0015'
     engine.dispose()

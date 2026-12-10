@@ -14,7 +14,7 @@ from ..core.errors import AgentError
 from ..schemas.common import Contract
 
 
-LANGUAGES = {".py": "Python", ".java": "Java", ".c": "C", ".h": "C", ".cpp": "C++", ".cc": "C++", ".cxx": "C++", ".hpp": "C++", ".go": "Go"}
+LANGUAGES = {".py": "Python", ".java": "Java", ".c": "C", ".h": "C", ".cpp": "C++", ".cc": "C++", ".cxx": "C++", ".hpp": "C++", ".hh": "C++", ".hxx": "C++", ".go": "Go"}
 
 
 class SnapshotMetadata(Contract):

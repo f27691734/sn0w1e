@@ -14,6 +14,9 @@ from .operation import claim, fence, read, reserve_model_attempt, save
 from .skill_loader import SkillLoader
 from .stage_executor import StageExecutor
 from .state import OperationStatus, evolve
+from ..phase1.contracts import ReconObservations
+from ..phase1.workspace import ReconWorkspace
+from ..phase1.tools import attach_recon_tools
 
 
 def execute(factory, lease, storage, model, loader=None, registry_factory=core_tools, artifact_store=None):
@@ -41,29 +44,82 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
         tools = registry_factory(repository, state, loader)
         current_work = session.get(WorkItem, lease.work_id)
         workspace = None
+        recon = None
+        task = None
+        preparing = False
         if state.artifact_contract_hash:
             workspace = ArtifactWorkspace(session, store, state, current_work, loader)
-            tools = attach_artifact_tools(tools, workspace)
-        executor = StageExecutor(state, model, tools, loader,
-            lambda: (active(), reserve_model_attempt(factory, lease)), buffer.observe, active, workspace)
-        result, checkpoint = executor.step(checkpoint)
+        if state.request.execution_kind == "information_collection":
+            preparing = not current_work.recon_state
+            recon = ReconWorkspace(workspace, repository, active)
+            recon.prepare()
+            task = recon.active_task()
         outcome, error, manifest_id = "pending", None, None
-        if result.submission and workspace:
+        if preparing:
+            checkpoint = {}
+            buffer.observe("recon_catalogue_prepared", {"assets": len(recon.cache()["files"]),
+                "tasks": len(recon.state.tasks), "model_call_deferred": True})
+        elif task:
+            scoped = state.model_copy(update={"session_id": task.session_id})
+            buffer.state = scoped
+            task = recon.task_update(task, status="running")
+            tools = attach_recon_tools(tools, recon, task)
+            def reserve_task():
+                active()
+                reserve_model_attempt(factory, lease)
+                current = next(row for row in recon.state.tasks if row.task_id == task.task_id)
+                recon.task_update(current, model_attempts=current.model_attempts + 1)
+            executor = StageExecutor(scoped, model, tools, loader,
+                reserve_task, buffer.observe, active,
+                output_schema=ReconObservations, task_context={"task_id": str(task.task_id), "category": task.category,
+                    "metadata_records": task.end-task.first})
             try:
-                manifest = workspace.validate_submission(result.submission)
-                outcome, manifest_id = "artifacts_validated", manifest.id
-                buffer.observe("artifact_manifest_validated", {"manifest_id": str(manifest.id),
-                    "validation_scope": manifest.validation_scope, "stage_completed": False})
-            except ArtifactContractError as exc:
-                prompt = workspace.repair(exc)
-                buffer.observe("artifact_contract_rejected", {"errors": exc.errors,
-                    "repair_count": workspace.execution.repair_count, "blocked": workspace.execution.blocked})
-                if workspace.execution.blocked:
-                    outcome, error = "paused", "artifact_contract_failed"
+                result, checkpoint = executor.step(checkpoint)
+                if result.structured_output:
+                    recon.accept_task(task, result.structured_output)
+                    checkpoint = {}
+                    buffer.observe("recon_task_completed", {"task_id": str(task.task_id),
+                        "completed": len(recon.state.completed_task_ids), "total": len(recon.state.tasks)})
+            except AgentError as exc:
+                if "budget_exhausted" in exc.code:
+                    outcome, error = "paused", exc.code
                 else:
-                    checkpoint = executor.repair_checkpoint(checkpoint, prompt)
-        elif result.submission:
-            outcome = "awaiting_artifact_validation"
+                    recon.task_update(task, status="failed", error_code=exc.code)
+                    checkpoint = {}
+                    buffer.observe("recon_task_failed", {"task_id": str(task.task_id), "error_code": exc.code,
+                        "other_tasks_continue": True})
+        elif recon and any(t.status != "complete" for t in recon.state.tasks):
+            outcome, error = "paused", "recon_tasks_incomplete"
+            buffer.observe("recon_collection_blocked", {"error_code": error})
+        else:
+            if workspace:
+                tools = attach_artifact_tools(tools, workspace)
+            if recon:
+                tools = attach_recon_tools(tools, recon)
+            executor = StageExecutor(state, model, tools, loader,
+                lambda: (active(), reserve_model_attempt(factory, lease)), buffer.observe, active, workspace)
+            result, checkpoint = executor.step(checkpoint)
+            if result.submission and workspace:
+                try:
+                    if recon:
+                        recon.validate_completion()
+                    manifest = workspace.validate_submission(result.submission)
+                    outcome, manifest_id = "phase_1_completed" if recon else "artifacts_validated", manifest.id
+                    if recon:
+                        recon.update(phase_completed=True)
+                    buffer.observe("artifact_manifest_validated", {"manifest_id": str(manifest.id),
+                        "validation_scope": "information_collection" if recon else manifest.validation_scope,
+                        "stage_completed": recon is not None, "vulnerability_audit_performed": False})
+                except ArtifactContractError as exc:
+                    prompt = workspace.repair(exc)
+                    buffer.observe("artifact_contract_rejected", {"errors": exc.errors,
+                        "repair_count": workspace.execution.repair_count, "blocked": workspace.execution.blocked})
+                    if workspace.execution.blocked:
+                        outcome, error = "paused", "artifact_contract_failed"
+                    else:
+                        checkpoint = executor.repair_checkpoint(checkpoint, prompt)
+            elif result.submission:
+                outcome = "awaiting_artifact_validation"
         if workspace:
             repository.verify(state.snapshot_id, state.snapshot_sha256, check=active)
         # Files are immutable, unique revisions. Row writes, graph checkpoint,
@@ -75,6 +131,8 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
         work.owner, work.lease_until, work.status = None, None, outcome
         if workspace:
             workspace.save()
+        if recon:
+            recon.save()
         status = current.status
         if outcome == "paused":
             status = OperationStatus.paused
@@ -86,7 +144,7 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
         if error:
             updates["error_code"] = error
         save(row, evolve(current, **updates))
-        buffer.observe("checkpoint_saved", {"iteration": result.iterations, "tools_used": result.tools_used,
+        buffer.observe("checkpoint_saved", {"iteration": result.iterations if "result" in locals() else 0, "tools_used": result.tools_used if "result" in locals() else 0,
             "stage_completed": False, "artifact_state": outcome})
         buffer.flush(session)
         session.commit()

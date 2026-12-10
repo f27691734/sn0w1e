@@ -28,7 +28,12 @@ class ReferenceResolver:
                     or receipt.operation_id != self.operation.operation_id or receipt.snapshot_id != self.operation.snapshot_id
                     or receipt.snapshot_sha256 != self.operation.snapshot_sha256 or digest_data(receipt.data) != receipt.content_hash):
                 raise AgentError("artifact_source_reference_invalid")
-            return {"kind": kind, "id": key, "data": receipt.data, "locations": []}
+            data = receipt.data
+            locations = []
+            if receipt.source_tool in {"get_recon_task_metadata", "get_deployment_metadata", "collect_interface_metadata", "get_build_metadata", "read_dependency_manifest", "detect_language", "detect_framework", "collect_git_history", "collect_git_diff_metadata"}:
+                locations = [{"path": row["path"], "start_line": row["line"], "end_line": row["line"]} for row in data.get("items", [])
+                    if isinstance(row, dict) and isinstance(row.get("line"), int) and row["line"] > 0 and "path" in row]
+            return {"kind": kind, "id": key, "data": data, "locations": locations}
         if kind == "artifact":
             if UUID(key) not in self.execution.disclosed_upstream or key not in self.upstream:
                 raise AgentError("artifact_upstream_reference_denied")
@@ -52,6 +57,12 @@ class ReferenceResolver:
             if item["data"].get("path"):
                 known_paths.add(item["data"]["path"])
             known_paths.update(row["path"] for row in item["data"].get("items", []) if isinstance(row, dict) and "path" in row)
+            for row in item["data"].get("items", []):
+                if not isinstance(row, dict) or row.get("kind") != "git":continue
+                data = row.get("data", {})
+                for field in ("changed_file", "hot_file"):
+                    if isinstance(data.get(field), dict) and data[field].get("path"):known_paths.add(data[field]["path"])
+                if data.get("configuration_diff_path"):known_paths.add(data["configuration_diff_path"])
             known_paths.update(row["path"] for row in item["locations"])
         remaining = visible
         for path in sorted(known_paths, key=len, reverse=True):
