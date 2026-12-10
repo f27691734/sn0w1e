@@ -14,7 +14,7 @@ from .core.operation import control, create, read
 from .core.state import OperationRequest
 from .gateways.model_gateway import configured_model
 from .gateways.repository_gateway import RepositoryGateway
-from .models import Event, Operation, WorkItem
+from .models import ArtifactRecord, Event, ManifestRecord, Operation, WorkItem
 from .schemas.common import Contract
 
 
@@ -98,8 +98,11 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     response.headers["Cache-Control"] = "no-store"
     return Envelope(data={"id": row.id, "state": read(row).model_dump(mode="json"),
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
-            "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds},
-        "stage_completed": False, "artifact_engine_available": False})
+            "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
+            "artifact_repair_count": work.artifact_state.get("repair_count", 0),
+            "artifact_errors": work.artifact_state.get("issues", [])},
+        "stage_completed": False, "artifact_engine_available": read(row).artifact_contract_hash is not None,
+        "artifact_contract_validated": read(row).artifact_manifest_id is not None})
 
 
 class Control(Contract):
@@ -150,3 +153,50 @@ def events(operation_id: UUID, response: Response, session=Depends(get_session),
 def trace(operation_id: UUID, response: Response, session=Depends(get_session),
         after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 20):
     return event_page(operation_id, response, session, after, limit, True)
+
+
+@router.get("/operations/{operation_id}/artifacts")
+def artifacts(operation_id: UUID, response: Response, session=Depends(get_session),
+        after: UUID | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> Envelope[dict]:
+    require(session, operation_id)
+    query = select(ArtifactRecord).where(ArtifactRecord.operation_id == str(operation_id))
+    if after:
+        query = query.where(ArtifactRecord.id > str(after))
+    rows = session.scalars(query.order_by(ArtifactRecord.id).limit(limit + 1)).all()
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data={"entries": [{"id": row.id, "phase": row.phase, "path": row.path, "revision": row.revision,
+        "status": row.status, "content_hash": row.content_hash, "size_bytes": row.size_bytes,
+        "metadata": row.metadata_json, "errors": row.errors, "reference_ids": row.reference_ids} for row in rows[:limit]],
+        "next_after": rows[limit - 1].id if len(rows) > limit else None})
+
+
+@router.get("/operations/{operation_id}/artifacts/{artifact_id}")
+def artifact_content(operation_id: UUID, artifact_id: UUID, response: Response, session=Depends(get_session)) -> Envelope[dict]:
+    from .artifacts.store import ArtifactStore
+    require(session, operation_id)
+    row = session.get(ArtifactRecord, str(artifact_id))
+    if row is None or row.operation_id != str(operation_id):
+        raise HTTPException(404, "Artifact not found in this operation.")
+    try:
+        markdown = ArtifactStore().read(row).decode()
+    except AgentError as exc:
+        raise HTTPException(409, exc.code) from None
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data={"id": row.id, "path": row.path, "status": row.status,
+        "markdown": markdown, "metadata": row.metadata_json, "errors": row.errors})
+
+
+@router.get("/operations/{operation_id}/manifest")
+def artifact_manifest(operation_id: UUID, response: Response, session=Depends(get_session)) -> Envelope[dict]:
+    from .artifacts.manifest import StageCompletionGate
+    from .artifacts.store import ArtifactStore
+    state = read(require(session, operation_id))
+    if state.artifact_manifest_id is None:
+        raise HTTPException(409, "No complete validated artifact manifest is available.")
+    try:
+        manifest = StageCompletionGate(session, ArtifactStore()).verify(state.artifact_manifest_id, state)
+    except AgentError as exc:
+        raise HTTPException(409, exc.code) from None
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data={"manifest": manifest.model_dump(mode="json"), "stage_completed": False,
+        "validation_scope": "artifact_contract", "product_audit_performed": False})

@@ -46,7 +46,7 @@ def test_direct_upload_creates_operation_without_static_scan(repository, client)
     detail=client.get('/api/v1/security-agent/operations/'+body['id'])
     assert detail.headers['cache-control']=='no-store' and not detail.json()['data']['stage_completed']
     capabilities=client.get('/api/v1/security-agent/capabilities').json()['data']
-    assert not capabilities['requires_static_scan'] and not capabilities['artifact_engine_available']
+    assert not capabilities['requires_static_scan'] and capabilities['artifact_engine_available']
     assert capabilities['executable_product_phases']==[]
 
 

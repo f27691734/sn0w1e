@@ -36,11 +36,15 @@ def create(session, repository, model, request, loader=None):
     state = OperationState(operation_id=identifier, session_id=session_id, project_id=snapshot.project_id,
         snapshot_id=snapshot.snapshot_id, snapshot_sha256=snapshot.sha256, request=request,
         identity=model.identity, skill_hash=loader.fingerprint(1))
+    if request.execution_kind == "artifact_contract":
+        from ..artifacts.contract_loader import contract
+        _, digest = contract(loader, state.phase)
+        state = evolve(state, artifact_contract_hash=digest)
     row = Operation(id=str(identifier), snapshot_id=str(snapshot.snapshot_id), status=state.status.value, state=state.model_dump(mode="json"))
     session.add(row); session.flush()
     session.add(WorkItem(id=str(uuid4()), operation_id=row.id, session_id=str(session_id), phase=1, status="pending", checkpoint={}))
-    event(session, state, "operation_created", {"batch": "agent_core", "requires_static_scan": False,
-        "artifact_gate_available": False, "stage_completed": False})
+    event(session, state, "operation_created", {"batch": request.execution_kind, "requires_static_scan": False,
+        "artifact_gate_available": state.artifact_contract_hash is not None, "stage_completed": False})
     session.flush()
     return row
 
@@ -84,8 +88,12 @@ def claim(session, identifier, clock=utcnow):
 
 
 def fence(session, lease, clock=utcnow):
-    row = session.scalar(select(Operation).where(Operation.id == lease.operation_id).with_for_update())
-    work = session.scalar(select(WorkItem).where(WorkItem.id == lease.work_id).with_for_update())
+    # The artifact transaction may already contain a WorkItem identity loaded
+    # before a model request. FOR UPDATE alone does not refresh ORM attributes.
+    row = session.scalar(select(Operation).where(Operation.id == lease.operation_id)
+        .with_for_update().execution_options(populate_existing=True))
+    work = session.scalar(select(WorkItem).where(WorkItem.id == lease.work_id)
+        .with_for_update().execution_options(populate_existing=True))
     if (row is None or work is None or work.operation_id != lease.operation_id or work.owner != lease.owner
             or work.generation != lease.generation or work.status != "running" or not work.lease_until
             or utc(work.lease_until) <= utc(clock()) or row.status not in {"running", "paused"}):
@@ -113,10 +121,12 @@ def control(session, identifier, action):
     if action == "pause" and state.status in {OperationStatus.queued, OperationStatus.running}:
         target = OperationStatus.paused
     elif action == "resume" and state.status == OperationStatus.paused:
+        if state.error_code == "artifact_contract_failed":
+            raise AgentError("artifact_manual_intervention_required")
         work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(state.phase)))
-        target = OperationStatus.awaiting_artifact_validation if work.status == "awaiting_artifact_validation" else OperationStatus.running
+        target = OperationStatus(work.status) if work.status in {"awaiting_artifact_validation", "artifacts_validated"} else OperationStatus.running
     elif action == "cancel" and state.status in {OperationStatus.queued, OperationStatus.running, OperationStatus.paused,
-            OperationStatus.awaiting_artifact_validation}:
+            OperationStatus.awaiting_artifact_validation, OperationStatus.artifacts_validated}:
         target = OperationStatus.cancelled
         for work in session.scalars(select(WorkItem).where(WorkItem.operation_id == row.id)):
             work.status, work.owner, work.lease_until = "cancelled", None, None

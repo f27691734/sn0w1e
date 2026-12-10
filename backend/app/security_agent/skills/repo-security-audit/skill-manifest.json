@@ -15,7 +15,8 @@
         "references/audit-safety-boundary.md",
         "templates/project-profile-template.md",
         "templates/component-map-template.md",
-        "templates/interface-inventory-template.md"
+        "templates/interface-inventory-template.md",
+        "contracts/phase-1-contract.yaml"
       ]
     },
     "2": {
@@ -32,7 +33,8 @@
         "references/evidence-standard.md",
         "references/audit-safety-boundary.md",
         "references/trust-boundary-standard.md",
-        "templates/threat-surface-template.md"
+        "templates/threat-surface-template.md",
+        "contracts/phase-2-contract.yaml"
       ]
     },
     "3": {
@@ -66,7 +68,8 @@
         "roles/validation/README.md",
         "roles/validation/attack-path-reviewer.md",
         "roles/validation/input-validation-reviewer.md",
-        "roles/validation/security-control-reviewer.md"
+        "roles/validation/security-control-reviewer.md",
+        "contracts/phase-3-contract.yaml"
       ]
     }
   }

@@ -32,6 +32,19 @@ class ModelIdentity(Contract):
     protocol: str = "security-agent-core/1.0"
 
 
+class ArtifactReadWindow(Contract):
+    artifact_id: UUID
+    start_byte: int = Field(ge=0)
+    end_byte: int = Field(gt=0)
+    total_bytes: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if not self.start_byte < self.end_byte <= self.total_bytes:
+            raise ValueError("Invalid artifact read window")
+        return self
+
+
 class ToolResult(Contract):
     tool_id: str
     call_id: str
@@ -39,6 +52,9 @@ class ToolResult(Contract):
     data: dict[str, Any] = Field(default_factory=dict)
     next_cursor: str | None = None
     evidence_ids: tuple[UUID, ...] = ()
+    source_reference_ids: tuple[UUID, ...] = ()
+    upstream_artifact_ids: tuple[UUID, ...] = ()
+    artifact_windows: tuple[ArtifactReadWindow, ...] = ()
     error_code: str | None = Field(default=None, pattern=r"^[a-z_]{1,80}$")
     limitations: tuple[str, ...] = ()
 
@@ -48,7 +64,7 @@ class ToolResult(Contract):
             raise ValueError("Paginated results require a continuation cursor.")
         if self.status in {ResultStatus.denied, ResultStatus.failed} and not self.error_code:
             raise ValueError("Rejected tools require a stable error code.")
-        if self.status in {ResultStatus.denied, ResultStatus.failed, ResultStatus.unsupported} and self.evidence_ids:
+        if self.status in {ResultStatus.denied, ResultStatus.failed, ResultStatus.unsupported} and (self.evidence_ids or self.source_reference_ids or self.upstream_artifact_ids or self.artifact_windows):
             raise ValueError("Unavailable results cannot disclose evidence.")
         return self
 

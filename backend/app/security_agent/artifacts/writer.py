@@ -1,0 +1,57 @@
+from uuid import uuid4
+
+from sqlalchemy import func, select
+import yaml
+
+from ..core.errors import AgentError
+from ..models import ArtifactRecord, now
+from .contracts import ArtifactMetadata
+from .store import MAX_STAGE_BYTES
+from .validator import parse_document
+
+
+class ArtifactWriter:
+    def __init__(self, session, store, operation, work, contract, execution):
+        self.session, self.store, self.operation, self.work = session, store, operation, work
+        self.contract, self.execution = contract, execution
+
+    def latest(self, path):
+        return self.session.scalar(select(ArtifactRecord).where(ArtifactRecord.operation_id == str(self.operation.operation_id),
+            ArtifactRecord.phase == int(self.operation.phase), ArtifactRecord.path == path).order_by(ArtifactRecord.revision.desc()).limit(1))
+
+    def write(self, path, content, mode="replace", expected_hash=None):
+        allowed = {item.path for item in self.contract.required_artifacts}
+        if path not in allowed or self.execution.writable_paths is not None and path not in self.execution.writable_paths:
+            raise AgentError("artifact_write_not_authorized")
+        previous = self.latest(path)
+        if previous and previous.status == "validated":
+            raise AgentError("artifact_validated_read_only")
+        if expected_hash and (previous is None or previous.content_hash != expected_hash):
+            raise AgentError("artifact_revision_conflict")
+        if mode == "append":
+            if previous is None or expected_hash is None:
+                raise AgentError("artifact_append_requires_current_hash")
+            _, body = parse_document(self.store.read(previous))
+            content = body + content
+        elif mode != "replace":
+            raise AgentError("artifact_write_mode_invalid")
+        if content.startswith("---") or "\x00" in content:
+            raise AgentError("artifact_body_invalid")
+        total = self.session.scalar(select(func.coalesce(func.sum(ArtifactRecord.size_bytes), 0)).where(
+            ArtifactRecord.operation_id == str(self.operation.operation_id)))
+        if total + len(content.encode()) > 4 * MAX_STAGE_BYTES:
+            raise AgentError("artifact_history_size_limit")
+        identifier = uuid4()
+        metadata = ArtifactMetadata(artifact_id=identifier, operation_id=self.operation.operation_id,
+            snapshot_id=self.operation.snapshot_id, session_id=self.operation.session_id, phase=self.operation.phase,
+            attempt_id=self.execution.attempt_id, simulation=self.operation.identity.simulation,
+            model_version=self.operation.identity.model, created_at=now())
+        raw = ("---\n" + yaml.safe_dump(metadata.model_dump(mode="json"), sort_keys=True, allow_unicode=True)
+            + "---\n" + content.replace("\r\n", "\n")).encode()
+        digest = self.store.write(self.operation.operation_id, identifier, self.operation.phase, path, raw)
+        row = ArtifactRecord(id=str(identifier), operation_id=str(self.operation.operation_id), work_id=self.work.id,
+            phase=int(self.operation.phase), path=path, revision=previous.revision + 1 if previous else 1,
+            status="draft", metadata_json=metadata.model_dump(mode="json"), content_hash=digest, size_bytes=len(raw),
+            reference_ids=[], errors=[])
+        self.session.add(row); self.session.flush()
+        return row

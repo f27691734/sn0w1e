@@ -36,7 +36,7 @@ def test_fresh_database_and_incremental_migration_only_add_core_tables(tmp_path,
         migrate('upgrade','head');migrate('check')
         assert old_rows()==before
         added=set(inspect(engine).get_table_names())-names-{'alembic_version'}
-        assert added=={'security_agent_operations','security_agent_work_items','security_agent_events'}
+        assert added=={'security_agent_operations','security_agent_work_items','security_agent_events','security_agent_artifacts','security_agent_manifests'}
         migrate('downgrade','0012')
         assert old_rows()==before
         migrate('upgrade','head')
@@ -65,5 +65,5 @@ def test_downgrade_preserves_nonempty_new_core_store(tmp_path):
     assert set(inspect(engine).get_table_names())==before
     with engine.connect() as connection:
         assert connection.exec_driver_sql('SELECT id FROM security_agent_operations').all()==[('o',)]
-        assert connection.exec_driver_sql('SELECT version_num FROM alembic_version').scalar_one()=='0013'
+        assert connection.exec_driver_sql('SELECT version_num FROM alembic_version').scalar_one()=='0014'
     engine.dispose()

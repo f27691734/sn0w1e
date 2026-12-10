@@ -14,7 +14,7 @@ from ..core.errors import AgentError
 from ..schemas.common import Contract, ModelIdentity
 
 
-PROTOCOL = "security-agent-core/1.0"
+PROTOCOL = "security-agent-artifacts/1.0"
 ACTION_POLICY = """工具协议为 JSON actions。只返回一个 JSON 对象。
 调用工具：{"action":"tools","calls":[{"name":"已授权工具名","arguments":{}}]}。
 提交阶段产物：{"action":"submit_artifacts","submission":符合 StageSubmission 的对象}。
@@ -51,6 +51,9 @@ class CoreMock:
     """Exercise metadata tools and the completion gate; never invent audit output."""
     def complete(self, messages, tools):
         request = json.loads(next(item["content"] for item in messages if item["role"] == "user"))
+        if request.get("artifact_contract"):
+            from .artifact_mock import response
+            return response(request, messages)
         results = [json.loads(item["content"]) for item in messages if item["role"] == "tool"]
         page = next((item for item in reversed(results) if item["tool_id"] == "list_repository_files"), None)
         if page is None or page.get("next_cursor"):
@@ -132,7 +135,7 @@ class ModelGateway:
 def configured_model(mode, policy):
     if mode == "simulation":
         return ModelGateway(ModelIdentity(provider="mock", model="security-agent-core-mock", simulation=True,
-            configuration_hash=hashlib.sha256(PROTOCOL.encode()).hexdigest()), CoreMock())
+            protocol=PROTOCOL, configuration_hash=hashlib.sha256(PROTOCOL.encode()).hexdigest()), CoreMock())
     try:
         config = settings()
     except Exception:
@@ -142,6 +145,6 @@ def configured_model(mode, policy):
     protocol = os.getenv("AUDIT_SECURITY_AGENT_TOOL_PROTOCOL", "native")
     config = config.model_copy(update={"max_output_tokens": min(config.max_output_tokens, policy.max_output_tokens)})
     public = {"settings": config.model_dump(mode="json", exclude={"api_key"}), "protocol": PROTOCOL, "tools": protocol}
-    identity = ModelIdentity(provider="openai", model=config.model, simulation=False,
+    identity = ModelIdentity(provider="openai", model=config.model, simulation=False, protocol=PROTOCOL,
         configuration_hash=hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest())
     return ModelGateway(identity, OpenAIAdapter(config), protocol)

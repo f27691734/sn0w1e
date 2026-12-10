@@ -14,7 +14,8 @@ from app.storage import LocalStorage
 
 
 @pytest.fixture
-def repository(tmp_path):
+def repository(tmp_path,monkeypatch):
+    monkeypatch.setenv("AUDIT_SECURITY_AGENT_ARTIFACT_ROOT",str(tmp_path/"artifacts"))
     engine = create_engine(f"sqlite:///{tmp_path / 'core.db'}", connect_args={"timeout": 10})
     @event.listens_for(engine, "connect")
     def pragmas(connection, _):

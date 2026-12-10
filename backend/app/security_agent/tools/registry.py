@@ -26,6 +26,8 @@ class ToolSpec:
 class ToolRegistry:
     def __init__(self):
         self._tools = {}
+        self.prepare_result = lambda result: result
+        self.on_disclosed = lambda result: None
 
     def register(self, spec):
         if (spec.id in self._tools or not spec.phases or not 0 < spec.timeout_seconds <= 30
@@ -62,7 +64,7 @@ class ToolRegistry:
             result = ToolResult.model_validate({**payload, "tool_id": name, "call_id": call_id})
             if result.status in {ResultStatus.complete, ResultStatus.paginated, ResultStatus.truncated}:
                 spec.output_schema.model_validate(result.data)
-            return result
+            return self.prepare_result(result)
         except AgentError as exc:
             return rejected(exc.code, ResultStatus.failed)
         except Exception:

@@ -1,0 +1,58 @@
+schema_version: "1.0"
+phase: 3
+phase_name: vulnerability_identification
+
+required_artifacts:
+  - path: stages/phase-3/coverage-ledger.md
+    format: markdown
+    required: true
+    required_sections:
+      - Summary
+      - File Coverage
+      - Coverage Gaps
+      - Failed Tasks
+      - Unsupported Files
+
+  - path: stages/phase-3/audit-plan.md
+    format: markdown
+    required: true
+    required_sections:
+      - Audit Units
+      - Risk Priorities
+      - Investigation Strategies
+      - Task Dependencies
+      - Remaining Tasks
+
+  - path: stages/phase-3/investigation-index.md
+    format: markdown
+    required: true
+    required_sections:
+      - Investigation Tasks
+      - Completed Investigations
+      - Pending Investigations
+      - Failed Investigations
+
+  - path: stages/phase-3/finding-records.md
+    format: markdown
+    required: true
+    required_sections:
+      - Findings
+      - Security Weaknesses
+      - Evidence References
+      - Uncertainties
+
+  - path: stages/phase-3/investigation-summary.md
+    format: markdown
+    required: true
+    required_sections:
+      - Audit Summary
+      - Findings Summary
+      - Coverage Summary
+      - Limitations
+      - Unresolved Questions
+
+completion:
+  require_all_artifacts: true
+  allow_empty_placeholder: false
+  require_evidence_references: true
+  require_coverage_ledger: true

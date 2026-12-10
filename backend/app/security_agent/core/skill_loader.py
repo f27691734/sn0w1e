@@ -50,7 +50,9 @@ class SkillLoader:
             expected = f"stages/phase-{int(phase)}-"
             if not item.stage.startswith(expected):
                 raise ValueError()
-            if any(not name.startswith(("capabilities/", "references/", "templates/", "roles/")) for name in item.resources):
+            if any(not name.startswith(("capabilities/", "references/", "templates/", "roles/", "contracts/")) for name in item.resources):
+                raise ValueError()
+            if any(name.startswith("contracts/") and name != f"contracts/phase-{int(phase)}-contract.yaml" for name in item.resources):
                 raise ValueError()
             if phase != Phase.vulnerability_identification and any(name.startswith("roles/") for name in item.resources):
                 raise ValueError()

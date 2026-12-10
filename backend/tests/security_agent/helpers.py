@@ -57,7 +57,7 @@ def wire_model(mutator=None, protocol="native", status_sequence=()):
 
 def start(repository, model=None, **policy):
     factory, storage, snapshot = repository
-    request = OperationRequest(snapshot_id=snapshot.id, execution_mode="model" if model and not model.identity.simulation else "simulation", policy=policy)
+    request = OperationRequest(snapshot_id=snapshot.id, execution_kind="core_probe", execution_mode="model" if model and not model.identity.simulation else "simulation", policy=policy)
     model = model or configured_model(request.execution_mode, request.policy)
     with factory.begin() as session:
         row = create(session, RepositoryGateway(session, storage), model, request)

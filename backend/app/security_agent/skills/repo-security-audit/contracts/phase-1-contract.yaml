@@ -1,0 +1,59 @@
+schema_version: "1.0"
+phase: 1
+phase_name: information_collection
+
+required_artifacts:
+  - path: stages/phase-1/project-profile.md
+    format: markdown
+    required: true
+    required_sections:
+      - Project Identity
+      - Components
+      - Dependencies
+      - Deployment
+      - Historical Signals
+      - Facts
+      - Inferences
+      - Unknowns
+
+  - path: stages/phase-1/component-map.md
+    format: markdown
+    required: true
+    required_sections:
+      - Components
+      - Dependencies
+      - Build Units
+
+  - path: stages/phase-1/interface-inventory.md
+    format: markdown
+    required: true
+    required_sections:
+      - External Interfaces
+      - Internal Interfaces
+      - Management Interfaces
+      - IPC
+      - Public / Exported APIs
+
+  - path: stages/phase-1/git-history-summary.md
+    format: markdown
+    required: true
+    required_sections:
+      - History Availability
+      - Commit Summary
+      - Security Signals
+      - History Limitations
+
+  - path: stages/phase-1/file-inventory.md
+    format: markdown
+    required: true
+    required_sections:
+      - Inventory Summary
+      - File Coverage
+      - Unsupported Files
+      - Exclusion Reasons
+
+completion:
+  require_all_artifacts: true
+  allow_empty_placeholder: false
+  require_source_references: true
+  require_snapshot_id: true

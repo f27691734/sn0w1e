@@ -84,5 +84,5 @@ def test_incremental_migration_and_downgrade_preserve_all_legacy_rows(tmp_path, 
     with engine.connect() as connection:
         if target == "sqlite":
             assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0013"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0014"
     engine.dispose()

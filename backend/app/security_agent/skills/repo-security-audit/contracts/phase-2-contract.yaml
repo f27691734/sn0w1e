@@ -1,0 +1,59 @@
+schema_version: "1.0"
+phase: 2
+phase_name: threat_surface
+
+required_artifacts:
+  - path: stages/phase-2/attacker-profiles.md
+    format: markdown
+    required: true
+    required_sections:
+      - Attacker Profiles
+      - Privilege Levels
+      - Accessible Interfaces
+      - Unknowns
+
+  - path: stages/phase-2/trust-boundary-map.md
+    format: markdown
+    required: true
+    required_sections:
+      - Trust Boundaries
+      - Source Components
+      - Target Components
+      - Security Controls
+      - Unknowns
+
+  - path: stages/phase-2/attack-surface-map.md
+    format: markdown
+    required: true
+    required_sections:
+      - Attack Surfaces
+      - Network Interfaces
+      - Management Interfaces
+      - Local Interfaces
+      - IPC Interfaces
+      - Sensitive Resources
+
+  - path: stages/phase-2/security-control-map.md
+    format: markdown
+    required: true
+    required_sections:
+      - Security Controls
+      - Registration Evidence
+      - Declared Scope
+      - Unknowns
+
+  - path: stages/phase-2/threat-scenarios.md
+    format: markdown
+    required: true
+    required_sections:
+      - Threat Scenarios
+      - Attack Preconditions
+      - Potential Impact
+      - Assumptions
+      - Unknowns
+
+completion:
+  require_all_artifacts: true
+  allow_empty_placeholder: false
+  require_evidence_references: true
+  require_upstream_artifacts: true

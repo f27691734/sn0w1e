@@ -1,4 +1,6 @@
-# Agent Core 验收记录
+# Agent Core 历史验收记录
+
+本记录对应提交 306617d；当前新增能力见 [Artifact Engine](artifact-engine.md)。
 
 日期：2026-12-10。对应用户批准的全新重写任务书第二十六部分“Agent Core”批次。
 

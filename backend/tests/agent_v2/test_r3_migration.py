@@ -114,7 +114,7 @@ def test_cumulative_upgrade_backfills_existing_evidence_without_changing_old_pay
     assert all(row in after[name] for name in names for row in before[name])
     migrate("upgrade", "head"); migrate("check")
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
+        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
         if target == "sqlite":
             assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     engine.dispose()
