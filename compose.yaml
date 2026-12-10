@@ -2,7 +2,7 @@ x-app: &app
   image: ${COMPOSE_PROJECT_NAME}-backend:local
   build: ./backend
   init: true
-  environment:
+  environment: &app-environment
     POSTGRES_HOST: postgres
     POSTGRES_DB: audit
     POSTGRES_USER: audit
@@ -14,6 +14,8 @@ x-app: &app
     AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
     AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
     AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
+    AUDIT_SECURITY_AGENT_ENABLED: ${AUDIT_SECURITY_AGENT_ENABLED:-false}
+    AUDIT_SECURITY_AGENT_TOOL_PROTOCOL: ${AUDIT_SECURITY_AGENT_TOOL_PROTOCOL:-native}
   security_opt:
     - no-new-privileges:true
   cap_drop: [ALL]
@@ -61,6 +63,8 @@ services:
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
       AUDIT_AGENT_ENGINE: ${AUDIT_AGENT_ENGINE:-v1}
       AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_ENABLED: ${AUDIT_SECURITY_AGENT_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_TOOL_PROTOCOL: ${AUDIT_SECURITY_AGENT_TOOL_PROTOCOL:-native}
       AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
       AUDIT_LLM_MAX_OUTPUT_TOKENS: ${AUDIT_LLM_MAX_OUTPUT_TOKENS:-3000}
       AUDIT_LLM_JSON_MODE: ${AUDIT_LLM_JSON_MODE:-false}
@@ -106,6 +110,8 @@ services:
       AUDIT_STORAGE_ROOT: /data/uploads
       AUDIT_REPORT_ROOT: /data/reports
       AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_ENABLED: ${AUDIT_SECURITY_AGENT_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_TOOL_PROTOCOL: ${AUDIT_SECURITY_AGENT_TOOL_PROTOCOL:-native}
       AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
       AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
@@ -117,6 +123,29 @@ services:
       LANGSMITH_TRACING: "false"
       LANGCHAIN_TRACING_V2: "false"
     command: ["celery", "-A", "app.worker:celery", "worker", "-Q", "agent", "--concurrency=${AUDIT_AGENT_WORKER_CONCURRENCY:-2}", "--beat", "--schedule=/tmp/agent-v2-beat.db", "--loglevel=INFO", "--hostname=agent@%h"]
+    depends_on:
+      backend: {condition: service_healthy}
+    volumes:
+      - uploads:/data/uploads:ro
+      - reports:/data/reports
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 128
+    networks: [data, agent-egress]
+
+  security-agent-worker:
+    <<: *app
+    profiles: [security-agent-core]
+    environment:
+      <<: *app-environment
+      AUDIT_LLM_API_KEY: ${AUDIT_LLM_API_KEY:-}
+      AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
+      AUDIT_LLM_MAX_OUTPUT_TOKENS: ${AUDIT_LLM_MAX_OUTPUT_TOKENS:-3000}
+      AUDIT_LLM_JSON_MODE: ${AUDIT_LLM_JSON_MODE:-false}
+      AUDIT_LLM_CA_BUNDLE: ${AUDIT_LLM_CA_BUNDLE:-}
+      LANGSMITH_TRACING: "false"
+      LANGCHAIN_TRACING_V2: "false"
+    command: ["celery", "-A", "app.security_agent.worker:celery", "worker", "-Q", "security-agent", "--concurrency=2", "--beat", "--schedule=/tmp/security-agent-core-beat.db", "--loglevel=INFO", "--hostname=security-agent@%h"]
     depends_on:
       backend: {condition: service_healthy}
     volumes:

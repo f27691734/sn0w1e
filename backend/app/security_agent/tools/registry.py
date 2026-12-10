@@ -1,0 +1,69 @@
+from dataclasses import dataclass
+import json
+import time
+from typing import Callable
+
+from pydantic import BaseModel
+
+from ..core.errors import AgentError
+from ..schemas.common import Phase, ResultStatus, ToolResult
+from .permissions import ToolContext
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    id: str
+    description: str
+    input_schema: type[BaseModel]
+    output_schema: type[BaseModel]
+    phases: frozenset[Phase]
+    permission: str
+    timeout_seconds: float
+    evidence_policy: str
+    handler: Callable
+
+
+class ToolRegistry:
+    def __init__(self):
+        self._tools = {}
+
+    def register(self, spec):
+        if (spec.id in self._tools or not spec.phases or not 0 < spec.timeout_seconds <= 30
+                or not spec.permission or not spec.evidence_policy):
+            raise AgentError("tool_registration_invalid")
+        self._tools[spec.id] = spec
+
+    def definitions(self, phase):
+        return [{"type": "function", "function": {"name": spec.id, "description": spec.description,
+            "parameters": spec.input_schema.model_json_schema()}} for spec in self._tools.values() if Phase(phase) in spec.phases]
+
+    def catalog(self, phase):
+        return [{"tool_id": item.id, "permission": item.permission, "timeout_seconds": item.timeout_seconds,
+            "evidence_policy": item.evidence_policy, "input_schema": item.input_schema.model_json_schema(),
+            "output_schema": item.output_schema.model_json_schema()} for item in self._tools.values() if Phase(phase) in item.phases]
+
+    def execute(self, operation, phase, call_id, name, arguments):
+        def rejected(code, status=ResultStatus.denied):
+            return ToolResult(tool_id=name, call_id=call_id, status=status, error_code=code)
+        spec = self._tools.get(name)
+        if spec is None or Phase(phase) not in spec.phases:
+            return rejected("tool_not_authorized")
+        try:
+            if len(arguments.encode()) > 16000:
+                raise ValueError()
+            value = spec.input_schema.model_validate_json(arguments)
+        except Exception:
+            return rejected("tool_input_invalid")
+        context = ToolContext(str(operation), Phase(phase), time.monotonic() + spec.timeout_seconds)
+        try:
+            context.check_deadline()
+            payload = spec.handler(value, context)
+            context.check_deadline()
+            result = ToolResult.model_validate({**payload, "tool_id": name, "call_id": call_id})
+            if result.status in {ResultStatus.complete, ResultStatus.paginated, ResultStatus.truncated}:
+                spec.output_schema.model_validate(result.data)
+            return result
+        except AgentError as exc:
+            return rejected(exc.code, ResultStatus.failed)
+        except Exception:
+            return rejected("tool_execution_failed", ResultStatus.failed)

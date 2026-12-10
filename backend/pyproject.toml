@@ -38,3 +38,4 @@ pythonpath = ["."]
 
 [tool.setuptools.package-data]
 "app.analysis" = ["rules.json"]
+"app.security_agent" = ["agents/*.md", "skills/repo-security-audit/*.md", "skills/repo-security-audit/*.json", "skills/repo-security-audit/stages/*.md", "skills/repo-security-audit/capabilities/*.md", "skills/repo-security-audit/references/*.md", "skills/repo-security-audit/templates/*.md", "skills/repo-security-audit/roles/identification/*.md", "skills/repo-security-audit/roles/validation/*.md"]

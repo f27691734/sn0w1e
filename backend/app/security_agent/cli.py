@@ -1,0 +1,35 @@
+"""Explicit development runner; stops at the artifact validation boundary."""
+import argparse
+import json
+from uuid import UUID
+
+from app.db import SessionLocal
+from app.storage import get_storage
+
+from .core.operation import read
+from .core.orchestrator import step
+from .gateways.model_gateway import configured_model
+from .models import Operation
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation_id", type=UUID)
+    parser.add_argument("--max-steps", type=int, default=64)
+    args = parser.parse_args()
+    with SessionLocal() as session:
+        row = session.get(Operation, str(args.operation_id))
+        if row is None:
+            parser.error("Operation not found")
+        state = read(row)
+    model = configured_model(state.request.execution_mode, state.request.policy)
+    for _ in range(min(max(args.max_steps, 1), 256)):
+        state = step(SessionLocal, args.operation_id, get_storage(), model)
+        if state.status not in {"queued", "running"}:
+            break
+    print(json.dumps(state.model_dump(mode="json"), ensure_ascii=False))
+    return 1 if state.status == "failed" else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

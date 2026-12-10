@@ -97,7 +97,7 @@ def test_r2_cumulative_upgrade_preserves_previous_rows(tmp_path, previous, targe
     assert all(row in after[name] for name in names for row in before[name])
     migrate("upgrade", "head"); migrate("check")
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0012"
+        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
         if target == "sqlite":
             assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     engine.dispose()

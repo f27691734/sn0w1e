@@ -1,0 +1,147 @@
+"""New core transport boundary. The legacy candidate Mock is never used."""
+import hashlib
+import json
+import os
+import time
+from uuid import uuid4
+
+from pydantic import Field
+
+from app.llm.adapter import FunctionCall, LLMError, ModelMessage, OpenAIAdapter, ToolCall
+from app.llm.config import settings
+
+from ..core.errors import AgentError
+from ..schemas.common import Contract, ModelIdentity
+
+
+PROTOCOL = "security-agent-core/1.0"
+ACTION_POLICY = """工具协议为 JSON actions。只返回一个 JSON 对象。
+调用工具：{"action":"tools","calls":[{"name":"已授权工具名","arguments":{}}]}。
+提交阶段产物：{"action":"submit_artifacts","submission":符合 StageSubmission 的对象}。
+工具请求仍须由 Python 批准。禁止输出或执行 Python、Shell、网络指令。"""
+
+
+class ActionCall(Contract):
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=100)
+    arguments: dict
+
+
+class Action(Contract):
+    action: str = Field(pattern=r"^(tools|submit_artifacts)$")
+    calls: tuple[ActionCall, ...] = Field(default=(), max_length=4)
+    submission: dict | None = None
+
+
+def clean(value, credential=""):
+    if isinstance(value, dict):
+        return {str(key): "[REDACTED]" if str(key).lower() in {"authorization", "api_key", "apikey", "password"}
+            else clean(item, credential) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [clean(item, credential) for item in value]
+    if isinstance(value, str) and credential:
+        variants = {credential}
+        for _ in range(3):
+            variants.update(json.dumps(item, ensure_ascii=ascii_only)[1:-1] for item in tuple(variants) for ascii_only in (True, False))
+        for secret in sorted(variants, key=len, reverse=True):
+            value = value.replace(secret, "[REDACTED]")
+    return value
+
+
+class CoreMock:
+    """Exercise metadata tools and the completion gate; never invent audit output."""
+    def complete(self, messages, tools):
+        request = json.loads(next(item["content"] for item in messages if item["role"] == "user"))
+        results = [json.loads(item["content"]) for item in messages if item["role"] == "tool"]
+        page = next((item for item in reversed(results) if item["tool_id"] == "list_repository_files"), None)
+        if page is None or page.get("next_cursor"):
+            arguments = {"limit": 20, **({"cursor": page["next_cursor"]} if page else {})}
+            return ModelMessage(tool_calls=[ToolCall(id="mock-" + uuid4().hex,
+                function=FunctionCall(name="list_repository_files", arguments=json.dumps(arguments)))])
+        return ModelMessage(content=json.dumps({"operation_id": request["operation_id"], "session_id": request["session_id"],
+            "phase": request["phase"], "simulation": True,
+            "artifact_paths": [f"stages/phase-{request['phase']}/project-profile.md"]}))
+
+
+class ModelGateway:
+    def __init__(self, identity, adapter, tool_protocol="native"):
+        if tool_protocol not in {"native", "json_actions"}:
+            raise AgentError("model_tool_protocol_invalid")
+        self.identity, self.adapter, self.tool_protocol = identity, adapter, tool_protocol
+        self.credential = adapter.config.api_key.get_secret_value() if isinstance(adapter, OpenAIAdapter) else ""
+
+    def sanitized(self, value):
+        return clean(value, self.credential)
+
+    def complete(self, messages, definitions, policy, reserve, observe):
+        wire_messages = list(messages)
+        wire_tools = definitions
+        if self.tool_protocol == "json_actions":
+            wire_messages = [{"role": "system", "content": ACTION_POLICY + "\n已授权工具：" + json.dumps(definitions, ensure_ascii=False)}, *wire_messages]
+            wire_tools = []
+        encoded = json.dumps({"messages": wire_messages, "tools": wire_tools}, ensure_ascii=False).encode()
+        if len(encoded) > policy.context_bytes:
+            raise AgentError("model_context_budget_exhausted")
+        if isinstance(self.adapter, OpenAIAdapter) and self.adapter.config.max_output_tokens > policy.max_output_tokens:
+            raise AgentError("model_output_budget_mismatch")
+        for attempt in range(policy.max_transient_retries + 1):
+            reserve()
+            status = None
+            def observer(kind, payload):
+                nonlocal status
+                if kind == "model_response":
+                    status = payload.get("status_code")
+                observe(kind, self.sanitized(payload))
+            try:
+                if isinstance(self.adapter, OpenAIAdapter):
+                    result = self.adapter.complete(wire_messages, wire_tools, observer=observer)
+                else:
+                    observer("model_request", {"messages": wire_messages, "tools": wire_tools})
+                    result = self.adapter.complete(wire_messages, wire_tools)
+                    observer("model_response", result.model_dump(mode="json"))
+                result = ModelMessage.model_validate(self.sanitized(result.model_dump(mode="json")))
+            except LLMError:
+                transient = status is None or status in {408, 429, 502, 503, 504}
+                if not transient or attempt == policy.max_transient_retries:
+                    raise AgentError("model_request_failed", retryable=transient) from None
+                observe("model_retry", {"attempt": attempt + 1, "status_code": status})
+                time.sleep(0.05 * (attempt + 1))
+                continue
+            except AgentError:
+                raise
+            except Exception:
+                raise AgentError("model_response_invalid") from None
+            if self.tool_protocol == "json_actions":
+                try:
+                    action = Action.model_validate_json(result.content)
+                    if result.tool_calls:
+                        raise ValueError()
+                    if action.action == "tools":
+                        if not action.calls or action.submission is not None:
+                            raise ValueError()
+                        return ModelMessage(tool_calls=[ToolCall(id="action-" + uuid4().hex,
+                            function=FunctionCall(name=call.name, arguments=json.dumps(call.arguments, ensure_ascii=False))) for call in action.calls])
+                    if action.calls or action.submission is None:
+                        raise ValueError()
+                    return ModelMessage(content=json.dumps(action.submission, ensure_ascii=False))
+                except Exception:
+                    raise AgentError("model_action_invalid") from None
+            return result
+        raise AgentError("model_request_failed")
+
+
+def configured_model(mode, policy):
+    if mode == "simulation":
+        return ModelGateway(ModelIdentity(provider="mock", model="security-agent-core-mock", simulation=True,
+            configuration_hash=hashlib.sha256(PROTOCOL.encode()).hexdigest()), CoreMock())
+    try:
+        config = settings()
+    except Exception:
+        raise AgentError("model_configuration_invalid") from None
+    if config.provider != "openai":
+        raise AgentError("model_not_configured")
+    protocol = os.getenv("AUDIT_SECURITY_AGENT_TOOL_PROTOCOL", "native")
+    config = config.model_copy(update={"max_output_tokens": min(config.max_output_tokens, policy.max_output_tokens)})
+    public = {"settings": config.model_dump(mode="json", exclude={"api_key"}), "protocol": PROTOCOL, "tools": protocol}
+    identity = ModelIdentity(provider="openai", model=config.model, simulation=False,
+        configuration_hash=hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest())
+    return ModelGateway(identity, OpenAIAdapter(config), protocol)

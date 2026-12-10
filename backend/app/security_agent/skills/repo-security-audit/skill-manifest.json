@@ -1,0 +1,73 @@
+{
+  "version": "1.0",
+  "phases": {
+    "1": {
+      "stage": "stages/phase-1-information-collection.md",
+      "resources": [
+        "capabilities/project-type-identification.md",
+        "capabilities/component-mapping.md",
+        "capabilities/interface-discovery.md",
+        "capabilities/deployment-discovery.md",
+        "capabilities/git-history-analysis.md",
+        "capabilities/file-inventory.md",
+        "references/global-audit-principles.md",
+        "references/evidence-standard.md",
+        "references/audit-safety-boundary.md",
+        "templates/project-profile-template.md",
+        "templates/component-map-template.md",
+        "templates/interface-inventory-template.md"
+      ]
+    },
+    "2": {
+      "stage": "stages/phase-2-threat-surface.md",
+      "resources": [
+        "capabilities/attacker-profiling.md",
+        "capabilities/untrusted-input-analysis.md",
+        "capabilities/trust-boundary-analysis.md",
+        "capabilities/attack-surface-mapping.md",
+        "capabilities/sensitive-operation-analysis.md",
+        "capabilities/security-control-mapping.md",
+        "capabilities/threat-scenario-analysis.md",
+        "references/global-audit-principles.md",
+        "references/evidence-standard.md",
+        "references/audit-safety-boundary.md",
+        "references/trust-boundary-standard.md",
+        "templates/threat-surface-template.md"
+      ]
+    },
+    "3": {
+      "stage": "stages/phase-3-vulnerability-identification.md",
+      "resources": [
+        "capabilities/full-coverage-audit.md",
+        "capabilities/attack-surface-driven-analysis.md",
+        "capabilities/sink-driven-analysis.md",
+        "capabilities/business-logic-analysis.md",
+        "capabilities/cross-file-tracing.md",
+        "capabilities/input-validation-analysis.md",
+        "capabilities/security-control-analysis.md",
+        "capabilities/finding-construction.md",
+        "capabilities/coverage-gap-review.md",
+        "references/global-audit-principles.md",
+        "references/evidence-standard.md",
+        "references/audit-safety-boundary.md",
+        "references/finding-schema.md",
+        "references/cvss-3.1.md",
+        "references/coverage-standard.md",
+        "templates/finding-template.md",
+        "templates/coverage-template.md",
+        "roles/identification/README.md",
+        "roles/identification/authorization-auditor.md",
+        "roles/identification/business-logic-auditor.md",
+        "roles/identification/concurrency-auditor.md",
+        "roles/identification/injection-auditor.md",
+        "roles/identification/memory-safety-auditor.md",
+        "roles/identification/network-security-auditor.md",
+        "roles/identification/parser-security-auditor.md",
+        "roles/validation/README.md",
+        "roles/validation/attack-path-reviewer.md",
+        "roles/validation/input-validation-reviewer.md",
+        "roles/validation/security-control-reviewer.md"
+      ]
+    }
+  }
+}

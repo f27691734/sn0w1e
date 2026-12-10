@@ -7,6 +7,8 @@ services:
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
       AUDIT_AGENT_ENGINE: ${AUDIT_AGENT_ENGINE:-v1}
       AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_ENABLED: ${AUDIT_SECURITY_AGENT_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_TOOL_PROTOCOL: ${AUDIT_SECURITY_AGENT_TOOL_PROTOCOL:-native}
       AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
       AUDIT_LLM_MAX_OUTPUT_TOKENS: ${AUDIT_LLM_MAX_OUTPUT_TOKENS:-3000}
       AUDIT_LLM_JSON_MODE: ${AUDIT_LLM_JSON_MODE:-false}
@@ -32,6 +34,8 @@ services:
       AUDIT_REPORT_ROOT: /data/reports
       AUDIT_PDF_FONT: ${AUDIT_PDF_FONT:-}
       AUDIT_AGENT_V2_ENABLED: ${AUDIT_AGENT_V2_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_ENABLED: ${AUDIT_SECURITY_AGENT_ENABLED:-false}
+      AUDIT_SECURITY_AGENT_TOOL_PROTOCOL: ${AUDIT_SECURITY_AGENT_TOOL_PROTOCOL:-native}
       AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
       AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
       AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-}
@@ -49,6 +53,9 @@ services:
       - ./application/backend:/app:ro
       - uploads:/data/uploads:ro
       - reports:/data/reports
+  security-agent-worker:
+    volumes:
+      - ./application/backend:/app:ro
   frontend:
     ports: !override
       - "${AUDIT_BIND_ADDRESS:-0.0.0.0}:${AUDIT_PORT:-8089}:80"

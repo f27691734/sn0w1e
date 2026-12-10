@@ -18,6 +18,7 @@ from .context.api import router as context_router
 from .agent.api import router as agent_router
 from .audit_dispatch import router as audit_dispatch_router
 from .agent_v2.api import router as agent_v2_router
+from .security_agent.api import router as security_agent_router
 from .reports.api import router as reports_router
 from .verification.api import router as verification_router
 from .dashboard import dashboard
@@ -63,7 +64,7 @@ class RequestGuardMiddleware:
             if not same_origin:
                 await error_response(403, "Cross-origin submission is not allowed.")(scope, receive, send)
                 return
-        if scope["path"].rstrip("/") != f"{API}/scans":
+        if scope["path"].rstrip("/") not in {f"{API}/scans", f"{API}/security-agent/uploads"}:
             await self.app(scope, receive, send)
             return
         content_length = request.headers.get("content-length")
@@ -93,6 +94,7 @@ app.include_router(context_router)
 app.include_router(audit_dispatch_router)
 app.include_router(agent_router)
 app.include_router(agent_v2_router)
+app.include_router(security_agent_router)
 app.include_router(reports_router)
 app.include_router(verification_router)
 
