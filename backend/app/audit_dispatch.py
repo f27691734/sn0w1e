@@ -9,7 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .agent import api as legacy
 from .agent.schemas import StartAudit
@@ -47,11 +47,11 @@ def project_run(session, run_id):
 
 def run_view(session, row):
     state = read_state(row)
-    tools_used = 0
-    for task in session.scalars(select(AuditTask).where(AuditTask.run_id == row.id)):
-        graph = task.checkpoint.get("graph", {})
-        latest = graph.get("items", {}).get(graph.get("latest"), {}).get("checkpoint", {})
-        tools_used += latest.get("channel_values", {}).get("state", {}).get("tools_used", 0)
+    # The list is polled often: count durable tool requests without loading
+    # every task's full conversation/checkpoint graph.
+    tools_used = session.scalar(select(func.count()).select_from(EventRecord).where(EventRecord.run_id == row.id,
+        EventRecord.payload["kind"].as_string() == "gateway_requested",
+        EventRecord.payload["detail"]["operation"].as_string() == "context"))
     result = state.result
     summary = f"V2 · {state.phase} · 项目级主动审计；候选上限不限制全量覆盖。"
     if result:

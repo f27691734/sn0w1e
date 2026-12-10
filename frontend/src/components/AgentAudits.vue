@@ -28,7 +28,7 @@ async function inspect(run: AgentRun) {
   try {
     const [result, logs] = await Promise.all([
       get<AgentAssessment[]>('/agent-runs/' + run.id + '/assessments'),
-      get<ScanEvent[]>('/agent-runs/' + run.id + '/events'),
+      run.engine_version === 'v2' ? Promise.resolve([] as ScanEvent[]) : get<ScanEvent[]>('/agent-runs/' + run.id + '/events'),
     ])
     if (stamp !== generation) return
     assessments.value = result
@@ -119,12 +119,12 @@ onBeforeUnmount(() => { disposed = true; generation++; clearTimeout(timer) })
       <template v-if="selected">
         <h3>{{ agentStatusLabels[selected.status] }} · {{ selected.provider }} / {{ selected.model }}</h3>
         <p class="subtitle">模型调用 {{ selected.model_calls }} · 工具调用 {{ selected.tool_calls }}</p>
-        <p v-if="selected.summary">{{ selected.summary }}</p>
+        <p v-if="selected.summary && selected.engine_version !== 'v2'">{{ selected.summary }}</p>
         <el-alert v-if="selected.error" class="error" :title="selected.error" type="error" :closable="false" />
         <el-alert v-for="warning in selected.warnings" :key="warning" class="error" :title="warning" type="warning" :closable="false" />
-        <details><summary>查看 Agent 工具日志</summary><ul class="event-list"><li v-for="event in events" :key="event.id">{{ formatTime(event.created_at) }} {{ event.message }}</li></ul></details>
-        <AgentTracePanel :run-id="selected.id" :enabled="selected.trace_enabled" :status="selected.status" />
+        <details v-if="selected.engine_version !== 'v2'"><summary>查看 Agent 工具日志</summary><ul class="event-list"><li v-for="event in events" :key="event.id">{{ formatTime(event.created_at) }} {{ event.message }}</li></ul></details>
         <AgentV2Panel v-if="selected.engine_version === 'v2'" :run-id="selected.id" :status="selected.status" @updated="refresh" />
+        <AgentTracePanel :run-id="selected.id" :enabled="selected.trace_enabled" :status="selected.status" />
       </template>
     </template>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />

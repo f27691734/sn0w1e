@@ -56,12 +56,14 @@ onBeforeUnmount(() => {
       查看发现
     </RouterLink>
     <RouterLink v-if="scan?.status === 'completed'" class="el-button" :to="{ path: '/reports', query: { job: scan.id } }">生成报告</RouterLink>
+    <a v-if="scan?.scanner === 'static'" class="el-button" href="#ai-audit">查看 AI 审计进度</a>
   </header>
   <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
   <template v-if="scan">
     <section class="panel">
-      <h2>扫描进度 <el-tag>{{ jobLabels[scan.status] }}</el-tag></h2>
+      <h2>{{ scan.scanner === 'static' ? '静态扫描与索引进度' : '扫描进度' }} <el-tag>{{ jobLabels[scan.status] }}</el-tag></h2>
       <el-progress :percentage="scan.progress" :status="scan.status === 'failed' ? 'exception' : undefined" />
+      <p v-if="scan.scanner === 'static'" class="subtitle">这里展示静态扫描阶段。AI 审计的当前阶段与处理量见下方“AI 审计”。</p>
       <p>扫描引擎 {{ scannerLabels[scan.scanner] }}</p>
       <p>识别语言 {{ scan.languages.join('、') || '—' }}</p>
       <p v-if="scan.technologies.length">识别技术栈 {{ scan.technologies.join('、') }}</p>

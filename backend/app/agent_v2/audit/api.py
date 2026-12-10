@@ -22,6 +22,7 @@ from .service import create_project_audit
 from .tasks import control, evolve, add_task
 from .reporting import freeze_reports
 from .quality import evaluate, QualityResult
+from .progress import progress, diagnostics, AuditProgress, DiagnosticPage
 
 
 router = APIRouter()
@@ -112,6 +113,19 @@ def tasks(run_id: UUID, session=Depends(get_session), after: UUID | None = None,
         query = query.where(AuditTask.id > str(after))
     return Envelope(data=[TaskView.model_validate({name: getattr(row, name) for name in TaskView.model_fields})
         for row in session.scalars(query.order_by(AuditTask.id).limit(limit))])
+
+
+@router.get("/runs/{run_id}/progress")
+def execution_progress(run_id: UUID, response: Response, session=Depends(get_session)) -> Envelope[AuditProgress]:
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data=progress(session, require_project(session, run_id)))
+
+
+@router.get("/runs/{run_id}/diagnostics")
+def execution_diagnostics(run_id: UUID, response: Response, session=Depends(get_session),
+        before: Annotated[int | None, Query(ge=1)] = None, limit: Limit = 50) -> Envelope[DiagnosticPage]:
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data=diagnostics(session, require_project(session, run_id), before, limit))
 
 
 @router.get("/runs/{run_id}/quality")

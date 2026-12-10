@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
 from ..errors import V2Error
 from ..models import AuditUnit, CoverageFile
@@ -28,21 +28,27 @@ def refresh_file(session, file, simulation):
 
 
 def metrics(session, state):
-    files = session.scalars(select(CoverageFile).where(CoverageFile.run_id == str(state.run_id))).all()
-    units = session.scalars(select(AuditUnit).join(CoverageFile).where(CoverageFile.run_id == str(state.run_id))).all()
-    supported = [file for file in files if file.status not in {"excluded", "unsupported"}]
-    statuses = [file.status for file in files]
-    reviewed_files = statuses.count("reviewed")
-    empty = statuses.count("empty")
-    reviewed_bytes = sum(unit.end_byte - unit.start_byte for unit in units if unit.status == "reviewed")
-    byte_total = sum(file.size_bytes for file in supported)
-    complete = bool(supported) and not state.identity.simulation and reviewed_files + empty == len(supported)
-    return CoverageMetrics(assets=len(files), supported_in_scope=len(supported), reviewed_files=reviewed_files,
-        empty_files=empty, simulated_files=statuses.count("simulated"), blocked_files=statuses.count("blocked"),
-        failed_files=statuses.count("failed"), excluded_files=statuses.count("excluded"), unsupported_files=statuses.count("unsupported"),
-        pending_files=sum(status in {"pending", "partial"} for status in statuses), units=len(units),
-        reviewed_units=sum(unit.status == "reviewed" for unit in units), simulated_units=sum(unit.status == "simulated" for unit in units),
-        failed_units=sum(unit.status == "failed" for unit in units), pending_units=sum(unit.status == "pending" for unit in units),
-        supported_bytes=byte_total, reviewed_bytes=reviewed_bytes, deep_required_files=sum(file.deep_required for file in supported),
-        baseline_complete=complete, file_coverage=(reviewed_files + empty) / len(supported) if supported else None,
+    # Polling must not load every model rationale/result into API memory.
+    files = session.execute(select(CoverageFile.status, func.count(), func.sum(CoverageFile.size_bytes),
+        func.sum(case((CoverageFile.deep_required.is_(True), 1), else_=0)))
+        .where(CoverageFile.run_id == str(state.run_id)).group_by(CoverageFile.status)).all()
+    units = session.execute(select(AuditUnit.status, func.count(), func.sum(AuditUnit.end_byte - AuditUnit.start_byte))
+        .join(CoverageFile, AuditUnit.coverage_id == CoverageFile.id)
+        .where(CoverageFile.run_id == str(state.run_id)).group_by(AuditUnit.status)).all()
+    statuses = {status: count for status, count, _, _ in files}
+    unit_statuses = {status: count for status, count, _ in units}
+    supported = sum(count for status, count, _, _ in files if status not in {"excluded", "unsupported"})
+    byte_total = sum(size for status, _, size, _ in files if status not in {"excluded", "unsupported"})
+    reviewed_bytes = sum(size for status, _, size in units if status == "reviewed")
+    reviewed_files, empty = statuses.get("reviewed", 0), statuses.get("empty", 0)
+    complete = bool(supported) and not state.identity.simulation and reviewed_files + empty == supported
+    return CoverageMetrics(assets=sum(statuses.values()), supported_in_scope=supported, reviewed_files=reviewed_files,
+        empty_files=empty, simulated_files=statuses.get("simulated", 0), blocked_files=statuses.get("blocked", 0),
+        failed_files=statuses.get("failed", 0), excluded_files=statuses.get("excluded", 0), unsupported_files=statuses.get("unsupported", 0),
+        pending_files=statuses.get("pending", 0) + statuses.get("partial", 0), units=sum(unit_statuses.values()),
+        reviewed_units=unit_statuses.get("reviewed", 0), simulated_units=unit_statuses.get("simulated", 0),
+        failed_units=unit_statuses.get("failed", 0), pending_units=unit_statuses.get("pending", 0),
+        supported_bytes=byte_total, reviewed_bytes=reviewed_bytes,
+        deep_required_files=sum(deep for status, _, _, deep in files if status not in {"excluded", "unsupported"}),
+        baseline_complete=complete, file_coverage=(reviewed_files + empty) / supported if supported else None,
         byte_coverage=reviewed_bytes / byte_total if byte_total else None)
