@@ -82,6 +82,7 @@ class ReconTask(Contract):
     observations: ReconObservations | None = None
     error_code: str | None = None
     validation_errors: tuple[dict[str, str], ...] = ()
+    repair_attempts: int = Field(default=0, ge=0, le=2)
     model_attempts: int = Field(default=0, ge=0)
 
 

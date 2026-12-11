@@ -255,11 +255,13 @@ def project_profile(operation_id:UUID,response:Response,session=Depends(get_sess
 
 @router.get('/operations/{operation_id}/phase-1/tasks')
 def recon_tasks(operation_id:UUID,response:Response,session=Depends(get_session),
-        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=50)]=20) -> Envelope[dict]:
+        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=50)]=20,
+        status:Annotated[Literal['pending','running','complete','failed']|None,Query()]=None) -> Envelope[dict]:
     recon=recon_workspace(session,operation_id)
+    rows=[task for task in recon.state.tasks if status is None or task.status==status]
     response.headers['Cache-Control']='no-store'
-    return Envelope(data={'items':[task.model_dump(mode='json') for task in recon.state.tasks[cursor:cursor+limit]],
-        'total':len(recon.state.tasks),'next_cursor':cursor+limit if cursor+limit<len(recon.state.tasks) else None})
+    return Envelope(data={'items':[task.model_dump(mode='json') for task in rows[cursor:cursor+limit]],
+        'total':len(rows),'next_cursor':cursor+limit if cursor+limit<len(rows) else None})
 
 
 @router.get('/operations/{operation_id}/phase-1/files')
@@ -290,7 +292,7 @@ def retry_recon_task(operation_id:UUID,task_id:UUID,session=Depends(get_session)
     if task.status!='failed':raise HTTPException(409,'Only a failed task may be retried.')
     from uuid import uuid4
     previous_session=task.session_id
-    recon.task_update(task,status='pending',session_id=uuid4(),error_code=None,validation_errors=())
+    recon.task_update(task,status='pending',session_id=uuid4(),error_code=None,validation_errors=(),repair_attempts=0)
     recon.update(delivered_fact_indexes=tuple(index for index in recon.state.delivered_fact_indexes if not task.first<=index<task.end))
     recon.save();recon.work.status='pending';recon.work.checkpoint={}
     save(row,evolve(state,status=OperationStatus.running,error_code=None))

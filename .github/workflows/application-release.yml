@@ -44,6 +44,9 @@ jobs:
           cd "$RUNNER_TEMP/application-release/application-update"
           sha256sum -c SHA256SUMS
 
+      - name: Build frontend-only update
+        run: bash scripts/package-frontend.sh "$RUNNER_TEMP/frontend-release"
+
       - name: Publish application update
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,4 +70,6 @@ jobs:
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz" \
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz.sha256" \
             "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz" \
-            "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz.sha256"
+            "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz.sha256" \
+            "$RUNNER_TEMP/frontend-release/ai-security-audit-frontend.tar.gz" \
+            "$RUNNER_TEMP/frontend-release/ai-security-audit-frontend.tar.gz.sha256"

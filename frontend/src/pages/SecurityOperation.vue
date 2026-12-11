@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import ModelTraceViewer from '../components/ModelTraceViewer.vue'
 import { errorMessage, get, post, severityLabels } from '../api'
 import { operationLabels, type Operation } from '../security-agent-api'
 const id = String(useRoute().params.id)
@@ -9,7 +10,7 @@ const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const events = ref<Array<{id:number;kind:string;payload:unknown}>>([])
 const content = ref('')
 const error = ref('')
-const trace = ref('')
+const traceOpen = ref(false)
 const threatModel = ref('')
 const tasks = ref<Array<{id:string;status:string;error_code?:string}>>([])
 interface AuditSummary { summary:{ assets:number;code_files:number;files_reviewed:number;files_failed:number;reviewed_bytes:number;code_bytes:number;tasks:number;tasks_complete:number;tasks_failed:number;investigations:number;investigations_complete:number;candidates:number;phase_completed:boolean;simulation:boolean } }
@@ -22,6 +23,32 @@ const candidateDetail = ref<{ draft:{title:string;summary:string;security_impact
 const classificationLabels:Record<string,string> = { confirmed_vulnerability:'静态高置信候选（待人工）',high_confidence_vulnerability:'高置信漏洞候选',potential_vulnerability:'潜在漏洞',security_weakness:'安全弱点',unknown:'待核实' }
 const candidateCursor = ref(0)
 const candidateHasNext = ref(false)
+interface ReconFailure { session_id:string; status:string; task_id:string; category:string; first:number; end:number; error_code:string|null; validation_errors:Array<{path:string;type:string}>; repair_attempts?:number; model_attempts:number }
+const reconFailures = ref<ReconFailure[]>([])
+const reconCursor = ref(0)
+const reconNext = ref<number|null>(null)
+const reconRetrying = ref<string|null>(null)
+const retryNotice = ref('')
+const failureLabels:Record<string,string> = { recon_source_not_disclosed:'模型引用了未经完整读取的来源',recon_source_not_authorized:'模型引用了未授权来源',recon_task_source_scope_invalid:'模型引用了其他子任务的来源',recon_task_output_invalid:'模型输出未通过结构校验',recon_task_scope_invalid:'模型输出的任务身份不匹配',model_request_failed:'模型请求失败或超时' }
+async function loadReconFailures(cursor=0) {
+  try {
+    const data=await get<{items:ReconFailure[];next_cursor:number|null}>('/security-agent/operations/'+id+'/phase-1/tasks',{status:'failed',cursor,limit:20})
+    if(disposed)return
+    if(!data.items.length && cursor>0){await loadReconFailures(0);return}
+    reconFailures.value=data.items.filter(task=>task.status==='failed');reconCursor.value=cursor;reconNext.value=data.next_cursor
+  } catch(cause){ if(!disposed)error.value=errorMessage(cause) }
+}
+async function retryRecon(taskId:string) {
+  if(reconRetrying.value)return
+  reconRetrying.value=taskId;retryNotice.value=''
+  try {
+    const reply=await post<{dispatched:boolean}>('/security-agent/operations/'+id+'/phase-1/tasks/'+taskId+'/retry',{})
+    if(disposed)return
+    retryNotice.value=reply.dispatched ? '已提交该子任务重试；已成功结果保持不变。完成后会自动检查阶段门禁。' : '重试已保存，队列派发暂未成功，请检查 Worker 与 Redis。'
+    await load();await loadReconFailures(reconCursor.value)
+  } catch(cause){ if(!disposed)error.value=errorMessage(cause) }
+  finally{reconRetrying.value=null}
+}
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 async function load() {
@@ -34,6 +61,7 @@ async function load() {
     ])
     if (disposed) return
     detail.value=data; artifacts.value=files.entries.sort((a,b)=>a.path.localeCompare(b.path)); events.value=logs.entries; error.value=''
+    if(data?.state.phase===1 && data.state.error_code==='recon_tasks_incomplete')await loadReconFailures(reconCursor.value)
     if (data?.state.phase===3) {
       try { audit.value=await get<AuditSummary>('/security-agent/operations/'+id+'/phase-3') }
       catch { /* Preparation is its own durable step; the next poll will fetch the ledger. */ }
@@ -90,10 +118,6 @@ async function readArtifact(artifactId:string) {
   try { const data=await get<{markdown:string}>('/security-agent/operations/'+id+'/artifacts/'+artifactId); content.value=data.markdown }
   catch(cause) { error.value=errorMessage(cause) }
 }
-async function readTrace() {
-  try { trace.value=JSON.stringify(await get('/security-agent/operations/'+id+'/trace',{limit:20}),null,2) }
-  catch(cause) { error.value=errorMessage(cause) }
-}
 onMounted(load)
 onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
 </script>
@@ -121,12 +145,28 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <el-button v-if="detail.state.status==='phase_1_completed'" @click="startPhase2">继续威胁面分析</el-button>
       <el-button v-if="detail.state.phase===2" @click="readThreatModel">查看威胁模型和接口任务</el-button>
       <el-button v-if="['queued','running'].includes(detail.state.status)" @click="control('pause')">暂停</el-button>
-      <el-button v-if="detail.state.status==='paused'" @click="control('resume')">继续</el-button>
+      <el-button v-if="detail.state.status==='paused' && !['recon_tasks_incomplete','threat_tasks_incomplete','audit_tasks_incomplete','artifact_contract_failed'].includes(detail.state.error_code || '')" @click="control('resume')">继续</el-button>
       <el-button v-if="['queued','running','paused'].includes(detail.state.status)" @click="control('cancel')">取消</el-button>
-      <el-button v-if="detail.state.request.policy.trace_enabled" @click="readTrace">查看模型对话（前20条）</el-button>
+      <el-button v-if="detail.state.request.policy.trace_enabled" @click="traceOpen = !traceOpen" :aria-expanded="traceOpen">{{ traceOpen ? '收起模型对话' : '查看模型对话' }}</el-button>
     </div>
     <details v-if="detail.work.artifact_errors.length"><summary>产物校验错误</summary><pre>{{ JSON.stringify(detail.work.artifact_errors,null,2) }}</pre></details>
   </section>
+  <section v-if="detail?.state.phase===1 && (detail.state.error_code==='recon_tasks_incomplete' || retryNotice)" class="panel" aria-label="信息收集失败恢复">
+    <h2>信息收集 · 失败子任务恢复</h2>
+    <p>已保留 {{ detail.recon_tasks.complete }} 个成功结果；{{ detail.recon_tasks.failed }} 个失败子任务需要修正后重试。阶段门禁通过后才会继续威胁面分析。</p>
+    <el-alert v-if="retryNotice" :title="retryNotice" type="info" :closable="false" />
+    <el-button @click="loadReconFailures(reconCursor)">刷新失败详情</el-button>
+    <article v-for="task in reconFailures" :key="task.task_id" class="flow-evidence">
+      <h3>{{ failureLabels[task.error_code || ''] || '子任务执行失败' }}</h3>
+      <p class="location">{{ task.task_id }} · {{ task.category }} · 子会话 {{ task.session_id }} · 元数据区间 [{{ task.first }}, {{ task.end }})</p>
+      <p>错误码：{{ task.error_code }} · 模型调用 {{ task.model_attempts }} · 引用修正 {{ task.repair_attempts || 0 }}/2</p>
+      <p v-for="(issue,index) in task.validation_errors || []" :key="index">校验字段 {{ issue.path }}：{{ issue.type }}</p>
+      <p v-if="!task.validation_errors?.length">该记录没有字段级诊断，可通过模型对话检查引用和响应。</p>
+      <el-button type="primary" :disabled="!!reconRetrying || detail.state.status!=='paused'" @click="retryRecon(task.task_id)">重试该子任务</el-button>
+    </article>
+    <div class="actions"><el-button :disabled="reconCursor===0" @click="loadReconFailures(reconCursor-20)">上一页失败任务</el-button><el-button :disabled="reconNext===null" @click="reconNext!==null && loadReconFailures(reconNext)">下一页失败任务</el-button></div>
+  </section>
+  <ModelTraceViewer v-if="traceOpen" :key="id" :operation-id="id" @close="traceOpen = false" />
   <section v-if="detail?.state.phase===3" class="panel"><h2>安全候选 · 待人工复核</h2>
     <p>这里只列安全问题候选。无安全问题、失败与不确定的调查结果保留在任务记录中；不会自动修改人工审核状态。</p>
     <el-table :data="candidates" empty-text="点击“查看安全候选”加载；没有候选不代表没有漏洞。">
@@ -150,6 +190,6 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
   <section v-if="threatModel" class="panel"><h2>版本化威胁模型</h2><pre class="source-code">{{ threatModel }}</pre>
     <p v-for="task in tasks" :key="task.id">{{ task.id }} · {{ task.status }} {{ task.error_code }} <el-button v-if="task.status==='failed' && detail?.state.error_code==='threat_tasks_incomplete'" @click="retryTask(task.id)">重试本任务</el-button></p>
   </section>
-  <section v-if="trace" class="panel"><h2>模型交互</h2><pre class="source-code">{{ trace }}</pre></section>
+
   <section class="panel"><details><summary>执行事件（前100条）</summary><pre>{{ JSON.stringify(events,null,2) }}</pre></details></section>
 </template>

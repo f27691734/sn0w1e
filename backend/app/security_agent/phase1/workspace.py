@@ -101,7 +101,7 @@ class ReconWorkspace:
                     receipt=self.artifacts.execution.receipts[str(identifier)]
                     if receipt.source_tool not in {'get_recon_task_metadata','detect_language','detect_framework','read_dependency_manifest','get_build_metadata','get_deployment_metadata','collect_interface_metadata','collect_git_history','collect_git_diff_metadata'} or receipt.data.get('task_id')!=str(task.task_id):
                         raise AgentError('recon_task_source_scope_invalid')
-        self.task_update(task,status='complete',observations=result,error_code=None)
+        self.task_update(task,status='complete',observations=result,error_code=None,validation_errors=())
         self.update(completed_task_ids=tuple(sorted(set(self.state.completed_task_ids)|{task.task_id},key=str)))
 
     def accept_profile(self,value):

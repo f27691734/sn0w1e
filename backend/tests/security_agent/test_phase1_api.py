@@ -48,6 +48,9 @@ def test_user_can_retry_only_the_named_failed_task_without_resetting_other_work(
     with repository[0]() as session:
         work=session.scalar(select(WorkItem));before={t['task_id']:t for t in work.recon_state['tasks'] if t['status']=='complete'}
     prefix=f'/api/v1/security-agent/operations/{identifier}'
+    failures=client.get(prefix+'/phase-1/tasks?status=failed&limit=1').json()['data']
+    assert failures['total']==1 and failures['items'][0]['task_id']==bad[0]
+    assert client.get(prefix+'/phase-1/tasks?status=invalid').status_code==422
     assert client.post(prefix+'/control',json={'action':'resume'}).status_code==409
     assert client.post(prefix+f'/phase-1/tasks/{uuid4()}/retry').status_code==404
     reply=client.post(prefix+f'/phase-1/tasks/{bad[0]}/retry')

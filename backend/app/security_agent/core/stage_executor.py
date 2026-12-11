@@ -414,6 +414,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             {
                 **state.model_dump(),
                 "submission": None,
+                "structured_output": None,
                 "messages": (*state.messages, {"role": "user", "content": prompt}),
             }
         )

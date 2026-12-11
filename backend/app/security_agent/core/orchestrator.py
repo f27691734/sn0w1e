@@ -86,15 +86,22 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             try:
                 result, checkpoint = executor.step(checkpoint)
                 if result.structured_output:
-                    recon.accept_task(task, result.structured_output)
-                    checkpoint = {}
-                    buffer.observe("recon_task_completed", {"task_id": str(task.task_id),
-                        "completed": len(recon.state.completed_task_ids), "total": len(recon.state.tasks)})
+                    try:
+                        recon.accept_task(task, result.structured_output)
+                    except AgentError as rejected:
+                        from ..phase1.repair import repair_submission
+                        repaired=repair_submission(recon,task,executor,checkpoint,rejected,buffer.observe)
+                        if repaired is None:raise
+                        checkpoint=repaired
+                    else:
+                        checkpoint = {}
+                        buffer.observe("recon_task_completed", {"task_id": str(task.task_id),
+                            "completed": len(recon.state.completed_task_ids), "total": len(recon.state.tasks)})
             except AgentError as exc:
                 if "budget_exhausted" in exc.code:
                     outcome, error = "paused", exc.code
                 else:
-                    validation_errors=getattr(exc,'validation_errors',())
+                    validation_errors=getattr(exc,'validation_errors',()) or (({'path':'source_reference_ids','type':exc.code},) if exc.code in {'recon_source_not_disclosed','recon_source_not_authorized','recon_task_source_scope_invalid'} else ())
                     recon.task_update(task, status="failed", error_code=exc.code, validation_errors=validation_errors)
                     checkpoint = {}
                     buffer.observe("recon_task_failed", {"task_id": str(task.task_id), "error_code": exc.code,
