@@ -33,22 +33,7 @@ release_dir="$output_dir/.application-package/application-update"
 cp -R "$release_dir/application" "$output_dir/application"
 cp "$release_dir/compose.application.yaml" "$output_dir/compose.application.yaml"
 cp "$release_dir/manage.sh" "$output_dir/manage.sh"
-cp -R "$release_dir/verification" "$output_dir/verification"
-cp -R "$release_dir/AGENT-V2" "$output_dir/AGENT-V2"
-cp "$release_dir/PHASE4.md" "$release_dir/PHASE5.md" "$release_dir/PHASE6.md" "$output_dir/"
-python3 - "$output_dir" <<'PY'
-from pathlib import Path
-import sys
-for guide in Path(sys.argv[1]).glob("PHASE*.md"):
-    guide.write_text(guide.read_text().replace(
-        "/data_disk/w00918904/sn0w1e/ai-security-audit-offline", "/data_disk/w00918904/sn0w1e"))
-PY
-cat > "$output_dir/compose.verification-runtime.yaml" <<YAML
-services:
-  verification-worker:
-    image: ai-security-audit-backend:offline-$revision
-    pull_policy: never
-YAML
+cp -R "$release_dir/SECURITY-AGENT" "$output_dir/SECURITY-AGENT"
 rm -rf -- "$output_dir/.application-package"
 
 for role in backend frontend postgres redis; do

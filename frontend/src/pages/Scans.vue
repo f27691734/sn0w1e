@@ -2,6 +2,13 @@
 import { onMounted, ref } from 'vue'
 import { errorMessage, formatTime, get, jobLabels, type Job, type JobStatus } from '../api'
 
+import { operationLabels, type Operation } from '../security-agent-api'
+const operations = ref<Array<{id:string;state:Operation}>>([])
+async function loadOperations() {
+  try { operations.value=await get<Array<{id:string;state:Operation}>>('/security-agent/operations') }
+  catch(cause) { error.value=errorMessage(cause) }
+}
+
 const scans = ref<Job[]>([])
 const status = ref<JobStatus>()
 const offset = ref(0)
@@ -23,6 +30,7 @@ async function load(nextOffset = 0) {
 }
 
 onMounted(() => load())
+onMounted(loadOperations)
 </script>
 
 <template>
@@ -30,7 +38,10 @@ onMounted(() => load())
     <div><h1>扫描任务</h1><p class="subtitle">查看进度和后台执行记录。</p></div>
     <RouterLink class="el-button el-button--primary" to="/scans/new">新建扫描</RouterLink>
   </header>
-  <section class="panel">
+  <section class="panel"><h2>AI 信息收集任务</h2><el-button @click="loadOperations">刷新</el-button>
+    <el-table :data="operations" empty-text="暂无AI任务"><el-table-column label="任务"><template #default="{row}"><RouterLink :to="'/operations/'+row.id">{{ row.id }}</RouterLink></template></el-table-column><el-table-column label="状态"><template #default="{row}">{{ operationLabels[row.state.status] || row.state.status }}</template></el-table-column></el-table>
+  </section>
+  <section class="panel"><h2>独立规则扫描与历史任务</h2>
     <div class="controls">
       <el-select v-model="status" clearable placeholder="全部状态" aria-label="任务状态" @change="load()">
         <el-option v-for="(label, key) in jobLabels" :key="key" :value="key" :label="label" />

@@ -1,5 +1,6 @@
 # Phase 1 信息收集验收报告
 
+> 历史批次记录：旧运行入口已在后续清理中删除，当前状态以 [清理验收](retired-cleanup.md) 为准。
 日期：2026-12-10。基线：[Full Rewrite Specification V1.0](full-rewrite-specification.md)。前序：[Core](core-acceptance.md)、[Artifact Engine](artifact-engine-acceptance.md)。本批范围、限制与内网验证命令见[实现说明](phase-1.md)。
 
 ## 验收结论与边界

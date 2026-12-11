@@ -83,7 +83,7 @@ file-inventory.md 由模型调用受限的 `append_file_inventory` 分页生成�
 
 ## API 与开发运行
 
-新 API 默认 execution_kind=information_collection，继续不创建 ScanJob、不调用静态扫描。保留显式 core_probe / artifact_contract 开发探针。旧前端入口未切换，本批不修改 Vue 主体或现有业务架构。
+新 API 默认 execution_kind=information_collection，继续不创建 ScanJob、不调用静态扫描。保留显式 core_probe / artifact_contract 开发探针。旧入口已在后续清理中删除；前端新建任务直接连接当前接口，未重写 Vue 主体或现有业务架构。
 
 沿用[开发运行说明](README.md)中的数据库、API 和独立 Worker，运行迁移 `alembic upgrade head`（0015）。Dockerfile 新增 Git / CA 依赖，之后制作离线部署包需要更新运行镜像；本批没有向用户环境部署。
 

@@ -1,8 +1,8 @@
 # Security Audit Agent 全新重写
 
-设计基线：[用户完整任务书](full-rewrite-specification.md)。[本批验收报告](phase-1-acceptance.md)。当前批次：**Phase 1 信息收集**，流程和边界见[实现说明](phase-1.md)。Phase 1 工程闭环已实现，真实内部模型语义尚待验收；Phase 2/3 未实现；这不是可替换现有审计的完整版本。本轮不部署、不切换现有入口。
+设计基线：[用户完整任务书](full-rewrite-specification.md)。[本批验收报告](phase-1-acceptance.md)。当前批次：**Phase 1 信息收集**，流程和边界见[实现说明](phase-1.md)。Phase 1 工程闭环已实现，真实内部模型语义尚待验收；Phase 2/3 未实现；这不是可替换现有审计的完整版本。本轮清理后前端新建任务连接当前 Phase 1，未进行生产部署。
 
-本次核心代码位于 `backend/app/security_agent`，禁止导入 `app.agent`、`app.agent_v2` 内部模块。旧实现留在历史入口；重写不受其 State、候选选择、Prompt、结果表或发布流程约束。
+本次核心代码位于 `backend/app/security_agent`，禁止导入 `app.agent`、`app.agent_v2` 内部模块。旧实现在本次清理后仅留在 Git 历史；重写不受其 State、候选选择、Prompt、结果表或发布流程约束。
 
 ## 当前交付
 
@@ -79,7 +79,7 @@ export AUDIT_SECURITY_AGENT_ENABLED=true
   --schedule=/tmp/security-agent-development-beat.db --loglevel=INFO
 ```
 
-新 Worker 使用独立 Celery 应用及 security-agent 队列，启动时不导入旧 app.worker 或 V1/V2 模块。Compose 提供可选 security-agent-core profile。默认全新 Agent API 关闭。Compose 与应用覆盖文件均传递新开关，但当前**不要在用户服务器安装这批开发代码来替换完整审计流程**。
+新 Worker 使用独立 Celery 应用及 security-agent 队列，启动时不导入旧 app.worker 或 V1/V2 模块。Compose 的 agent-worker 直接启动当前独立 Worker，默认开启当前 Agent API。Compose 与应用覆盖文件均传递新开关，但当前**不要在用户服务器安装这批开发代码来替换完整审计流程**。
 
 上传无需静态扫描：
 
@@ -158,7 +158,7 @@ JSON 动作示例：
 
 0013 建立前三张 Core 表；0014 增加后两张实际使用的产物表和 WorkItem.artifact_state；0015 只增量增加 WorkItem.recon_state，不清空现有业务数据。
 
-新数据存在时拒绝破坏性降级。迁移同时预检旧 R4–R7 的数据保护，避免 SQLite 部分降级。用户已经允许清理本项目数据并重新部署，但本轮没有执行用户环境清理、Docker 全局操作或部署。完整新流程验收后再交付重部署包与本项目专用清理步骤。
+新数据存在时拒绝破坏性降级。迁移同时预检旧 R4–R7 的数据保护，避免 SQLite 部分降级。用户已经允许清理本项目数据并重新部署，但本轮仅清理源码，没有执行用户数据库清理、Docker 全局操作或部署。完整新流程验收后再交付重部署包与本项目专用清理步骤。
 
 ## 分批实施
 

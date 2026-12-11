@@ -1,49 +1,43 @@
-# Project-owned storage only; the shared Docker daemon is unchanged.
-x-audit-logging: &audit-logging
+x-audit-logging: &id001
   driver: json-file
   options:
-    max-size: "1m"
-    max-file: "3"
-
+    max-size: 1m
+    max-file: '3'
 services:
   postgres:
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data
+    - ./data/postgres:/var/lib/postgresql/data
     tmpfs:
-      - /var/run/postgresql:size=8m,mode=1777
-      - /tmp:size=32m,mode=1777
-    logging: *audit-logging
+    - /var/run/postgresql:size=8m,mode=1777
+    - /tmp:size=32m,mode=1777
+    logging: *id001
   redis:
     volumes:
-      - ./data/redis:/data
+    - ./data/redis:/data
     tmpfs:
-      - /tmp:size=16m,mode=1777
-    logging: *audit-logging
+    - /tmp:size=16m,mode=1777
+    logging: *id001
   backend:
     volumes:
-      - ./data/uploads:/data/uploads
-      - ./data/reports:/data/reports:ro
-      - ./data/tmp/backend:/tmp
-    logging: *audit-logging
+    - ./data/uploads:/data/uploads
+    - ./data/reports:/data/reports:ro
+    - ./data/tmp/backend:/tmp
+    logging: *id001
   scanner-worker:
     volumes:
-      - ./data/uploads:/data/uploads:ro
-      - ./data/reports:/data/reports
-      - ./data/tmp/scanner:/tmp
-    logging: *audit-logging
+    - ./data/uploads:/data/uploads:ro
+    - ./data/reports:/data/reports
+    - ./data/tmp/scanner:/tmp
+    logging: *id001
   agent-worker:
     volumes:
-      - ./data/uploads:/data/uploads:ro
-      - ./data/reports:/data/reports
-      - ./data/tmp/agent:/tmp
-    logging: *audit-logging
+    - ./data/uploads:/data/uploads:ro
+    - ./data/reports:/data/reports
+    - ./data/tmp/agent:/tmp
+    logging: *id001
   frontend:
     volumes:
-      - ./data/nginx-cache:/var/cache/nginx
+    - ./data/nginx-cache:/var/cache/nginx
     tmpfs:
-      - /var/run:size=4m,mode=0755
-    logging: *audit-logging
-  verification-worker:
-    volumes:
-      - ./data/uploads:/data/uploads:ro
-    logging: *audit-logging
+    - /var/run:size=4m,mode=0755
+    logging: *id001

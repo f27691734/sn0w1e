@@ -20,7 +20,7 @@ from .schemas.common import Contract
 
 def enabled():
     import os
-    if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "false").lower() != "true":
+    if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         raise HTTPException(503, "Security Agent Core is disabled. This batch is not a complete audit engine.")
 
 
@@ -46,6 +46,14 @@ def dispatch(identifier):
 @router.get("/capabilities")
 def capabilities() -> Envelope[CoreCapabilities]:
     return Envelope(data=CoreCapabilities())
+
+
+@router.get("/operations")
+def list_operations(response:Response,session=Depends(get_session),
+        offset:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=100)]=20) -> Envelope[list[dict]]:
+    rows=session.scalars(select(Operation).order_by(Operation.created_at.desc(),Operation.id).offset(offset).limit(limit)).all()
+    response.headers["Cache-Control"]="no-store"
+    return Envelope(data=[{"id":row.id,"state":read(row).model_dump(mode="json")} for row in rows])
 
 
 @router.post("/operations", status_code=202)

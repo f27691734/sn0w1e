@@ -72,10 +72,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       <el-select v-model="severities" multiple aria-label="报告严重程度" placeholder="严重程度">
         <el-option v-for="(label, key) in severityLabels" :key="key" :value="key" :label="label" />
       </el-select>
-      <el-checkbox v-model="includeAI">包含 AI 调查</el-checkbox>
+      <el-checkbox v-model="includeAI">包含历史 AI 发现</el-checkbox>
       <el-button native-type="submit" type="primary" :loading="busy" :disabled="!jobId || !statuses.length || !severities.length">生成四种格式</el-button>
     </form>
-    <p class="subtitle">默认包含待审核、已确认与误报。生成报告时需等待当前 AI 审计结束。</p>
+    <p class="subtitle">默认包含待审核、已确认与误报。新 Agent 的信息收集产物在任务详情查看。</p>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
   </section>
   <section class="panel">

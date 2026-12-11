@@ -57,7 +57,7 @@ jobs:
           release_tag="offline-amd64-${GITHUB_SHA:0:12}"
           gh release create "$release_tag" \
             --target "$GITHUB_SHA" \
-            --title "Phase 6 complete offline deployment (Linux amd64)" \
+            --title "Security Agent Phase 1 offline deployment (Linux amd64)" \
             --notes-file docs/clean-deployment.md \
             "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz" \
             "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz.sha256"

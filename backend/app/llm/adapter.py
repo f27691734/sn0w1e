@@ -98,25 +98,3 @@ class OpenAIAdapter:
         except (httpx.HTTPError, OSError, ValueError, KeyError, IndexError, TypeError, ValidationError) as exc:
             # Never expose request headers, URLs, credentials or remote error bodies.
             raise LLMError("模型请求失败或响应格式无效，请检查 Agent Worker 配置与网络。") from None
-
-
-class MockAdapter:
-    def complete(self, messages, tools):
-        initial = json.loads(messages[1]["content"])
-        if not any(message.get("role") == "tool" for message in messages) and initial["candidates"]:
-            return ModelMessage(tool_calls=[ToolCall(id="mock-context", function=FunctionCall(
-                name="get_context", arguments=json.dumps({"candidate_id": initial["candidates"][0]["id"]}),
-            ))])
-        return ModelMessage(content=json.dumps({
-            "summary": "Mock 模式已验证工作流与证据绑定，所有候选仍需人工判断。",
-            "assessments": [{
-                "candidate_id": item["id"], "verdict": "needs_review", "confidence": 0,
-                "severity": item["severity"], "rationale": "Mock Adapter 未进行真实模型分析。",
-                "recommendation": "接入内部模型后重新审计，并结合原始证据人工审核。",
-                "evidence_ids": item["evidence_ids"],
-            } for item in initial["candidates"]],
-        }, ensure_ascii=False))
-
-
-def get_adapter(config: LLMSettings) -> LLMAdapter:
-    return MockAdapter() if config.provider == "mock" else OpenAIAdapter(config)

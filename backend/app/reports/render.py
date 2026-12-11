@@ -30,10 +30,6 @@ def timestamp(value):
 
 def lines(document):
     """Shared, plain-text report content. Renderers alone decide presentation."""
-    if getattr(document, "v2", None) is not None:
-        from .v2_render import lines as v2_lines
-        yield from v2_lines(document.v2)
-        return
     yield "h1", "代码安全审计报告"
     yield "h2", document.project["name"]
     yield "p", "报告 " + document.report_id + " · 生成于 " + timestamp(document.generated_at)
@@ -118,9 +114,6 @@ def lines(document):
 
 
 def render_html(document):
-    if getattr(document, "v2", None) is not None:
-        from .v2_render import render_html as render_v2
-        return render_v2(document.v2)
     content = list(lines(document))
     pieces = ["""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>代码安全审计报告</title><style>
 body{font-family:system-ui,sans-serif;max-width:1050px;margin:40px auto;padding:0 24px;color:#19263f;line-height:1.65}h1,h2,h3{break-after:avoid}h2{border-bottom:1px solid #d9e0eb;padding-bottom:8px;margin-top:32px}p,pre{overflow-wrap:anywhere}pre{background:#f4f6fa;border:1px solid #d9e0eb;padding:14px;white-space:pre-wrap;font-family:ui-monospace,monospace}.warning{border-left:4px solid #c78b16;background:#fff8e8;padding:10px} @media print{body{margin:0;max-width:none}pre{break-inside:auto}}

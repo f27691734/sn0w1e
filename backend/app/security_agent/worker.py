@@ -21,7 +21,7 @@ def enqueue(identifier):
 @celery.task(name="audit.security_agent.step", soft_time_limit=210, time_limit=225, shared=False)
 def core_step(identifier):
     import os
-    if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "false").lower() != "true":
+    if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         return
     with SessionLocal() as session:
         row = session.get(Operation, str(identifier))
@@ -54,7 +54,7 @@ def core_step(identifier):
 @celery.task(name="audit.security_agent.recover", shared=False)
 def sweep():
     import os
-    if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "false").lower() != "true":
+    if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         return
     with SessionLocal() as session:
         identifiers = session.scalars(select(Operation.id).where(Operation.status.in_(["queued", "running"])).limit(100)).all()

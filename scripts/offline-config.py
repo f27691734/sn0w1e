@@ -5,6 +5,8 @@ import sys
 
 
 def offline_config(config, revision):
+    if any(name in config["services"] for name in {"verification-worker", "verification-demo", "security-agent-worker"}):
+        raise ValueError("Retired services cannot enter a new offline package.")
     config.pop("name", None)
     for key in list(config):
         if key.startswith("x-"):
@@ -33,7 +35,7 @@ def offline_config(config, revision):
         if isinstance(environment, list):
             environment = dict(item.split("=", 1) for item in environment)
         for key, value in environment.items():
-            if any(marker in key for marker in ("PASSWORD", "API_KEY", "TOKEN", "VERIFICATION_KEY")):
+            if any(marker in key for marker in ("PASSWORD", "API_KEY", "TOKEN", "SECRET")):
                 if value and not str(value).startswith("${"):
                     raise ValueError("Never package resolved service credentials.")
     return config

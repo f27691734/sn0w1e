@@ -32,13 +32,6 @@ if [[ ! -e .env ]]; then
   )
 fi
 
-if [[ ! -f verification/config.json ]]; then
-  cp verification/config.example.json verification/config.json
-  chmod 0644 verification/config.json
-fi
-if [[ ! -f verification-secrets.env ]]; then
-  (umask 077; cp verification/secrets.example.env verification-secrets.env; chmod 0600 verification-secrets.env)
-fi
 chmod 0755 manage.sh
 compose=(./manage.sh)
 "${compose[@]}" config --quiet

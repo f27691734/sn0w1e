@@ -241,67 +241,12 @@ class DataFlow(Base):
     fingerprint: Mapped[str] = mapped_column(String(64))
 
 
-class AgentRun(Base):
-    __tablename__ = "agent_runs"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    job_id: Mapped[str] = mapped_column(ForeignKey("scan_jobs.id"), index=True)
-    active_key: Mapped[str | None] = mapped_column(String(36), unique=True)
-    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
-    mode: Mapped[str] = mapped_column(String(24))
-    provider: Mapped[str] = mapped_column(String(24))
-    model: Mapped[str] = mapped_column(String(200))
-    max_candidates: Mapped[int]
-    context_budget: Mapped[int]
-    trace_enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
-    trace_bytes: Mapped[int] = mapped_column(default=0, server_default="0")
-    trace_truncated: Mapped[bool] = mapped_column(default=False, server_default=false())
-    model_calls: Mapped[int] = mapped_column(default=0)
-    tool_calls: Mapped[int] = mapped_column(default=0)
-    summary: Mapped[str | None] = mapped_column(Text)
-    error: Mapped[str | None] = mapped_column(Text)
-    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class AgentAssessment(Base):
-    __tablename__ = "agent_assessments"
-    __table_args__ = (UniqueConstraint("run_id", "candidate_id", name="uq_agent_assessment_candidate"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
-    candidate_id: Mapped[str] = mapped_column(String(36))
-    finding_id: Mapped[str | None] = mapped_column(ForeignKey("findings.id"), index=True)
-    verdict: Mapped[str] = mapped_column(String(32))
-    severity: Mapped[Severity] = mapped_column(Enum(Severity, native_enum=False))
-    confidence: Mapped[float]
-    rationale: Mapped[str] = mapped_column(Text)
-    recommendation: Mapped[str] = mapped_column(Text)
-    evidence: Mapped[list[dict]] = mapped_column(JSON)
-    evidence_complete: Mapped[bool]
 
 
-class AgentEvent(Base):
-    __tablename__ = "agent_events"
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
-    event: Mapped[str] = mapped_column(String(48))
-    message: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class AgentTrace(Base):
-    __tablename__ = "agent_traces"
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(32))
-    model_call: Mapped[int | None]
-    tool_call_id: Mapped[str | None] = mapped_column(String(200))
-    tool_name: Mapped[str | None] = mapped_column(String(100))
-    payload: Mapped[dict] = mapped_column(JSON)
-    payload_bytes: Mapped[int]
-    truncated: Mapped[bool] = mapped_column(default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Report(Base):
@@ -322,42 +267,8 @@ class Report(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class VerificationRun(Base):
-    __tablename__ = "verification_runs"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), index=True)
-    job_id: Mapped[str] = mapped_column(ForeignKey("scan_jobs.id"), index=True)
-    review_id: Mapped[str] = mapped_column(ForeignKey("finding_reviews.id"))
-    active_finding_key: Mapped[str | None] = mapped_column(String(36), unique=True)
-    active_environment_key: Mapped[str | None] = mapped_column(String(64), unique=True)
-    environment_id: Mapped[str] = mapped_column(String(64))
-    environment_name: Mapped[str] = mapped_column(String(120))
-    case_id: Mapped[str] = mapped_column(String(64))
-    mode: Mapped[str] = mapped_column(String(24))
-    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
-    outcome: Mapped[str | None] = mapped_column(String(32))
-    authorization_reference: Mapped[str] = mapped_column(String(200))
-    authorization_note: Mapped[str] = mapped_column(String(1000))
-    configuration_sha256: Mapped[str] = mapped_column(String(64))
-    repository_sha256: Mapped[str] = mapped_column(String(64))
-    request_sha256: Mapped[str | None] = mapped_column(String(64))
-    response_sha256: Mapped[str | None] = mapped_column(String(64))
-    evidence: Mapped[list[dict]] = mapped_column(JSON, default=list)
-    summary: Mapped[str | None] = mapped_column(Text)
-    error: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    @property
-    def lease_active(self):
-        return self.active_environment_key is not None
 
 
-class VerificationEvent(Base):
-    __tablename__ = "verification_events"
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("verification_runs.id"), index=True)
-    event: Mapped[str] = mapped_column(String(48))
-    message: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+# Register historical table metadata without importing retired Agent runtimes.
+from .persistence import retired_schema as _retired_schema

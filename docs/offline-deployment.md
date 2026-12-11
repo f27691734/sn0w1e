@@ -1,6 +1,6 @@
 # 完整离线包的构建与部署
 
-最新完整包一次包含 Phase 0–6 和全部运行依赖，无需逐阶段升级。[内网服务器全新部署、旧环境整理和模型配置教程](clean-deployment.md)。
+当前源码只实现新 Security Agent 的 Phase 1，不包含旧 V1/V2 或动态验证。[内网服务器全新部署、旧环境整理和模型配置教程](clean-deployment.md)。
 
 ## 联网 Linux 打包机
 
@@ -16,7 +16,7 @@ tar -C /tmp -czf ai-security-audit-offline-linux-amd64.tar.gz ai-security-audit-
 sha256sum ai-security-audit-offline-linux-amd64.tar.gz > ai-security-audit-offline-linux-amd64.tar.gz.sha256
 ```
 
-输出目录必须不存在。SOURCE_PROJECT 可选择构建时项目名。脚本检查镜像 CPU 架构，下载并校验官方 Compose，去除构建定义及打包机路径，保持环境变量占位符，不读取服务 env_file。包中直接提供应用挂载、manage.sh、默认关闭的验证配置模板、部署与模型文档。
+输出目录必须不存在。SOURCE_PROJECT 可选择构建时项目名。脚本检查镜像 CPU 架构，下载并校验官方 Compose，去除构建定义及打包机路径，保持环境变量占位符，不读取服务 env_file。包中直接提供应用挂载、manage.sh、当前 Security Agent、部署与模型文档。
 
 ## 自动发布与验收
 

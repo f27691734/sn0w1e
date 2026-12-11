@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { errorMessage, post, scannerLabels, type Job } from '../api'
+import { errorMessage, post } from '../api'
 
 const router = useRouter()
 const projectName = ref('')
 const archive = ref<File>()
-const standards = ref(true)
-const discovery = ref(true)
-const scanner = ref<'static' | 'mock'>('static')
+const mode = ref<'model'|'simulation'>('model')
+const recordTrace = ref(false)
 const busy = ref(false)
 const error = ref('')
 
@@ -26,13 +25,12 @@ async function submit() {
   const body = new FormData()
   body.set('archive', file)
   body.set('project_name', projectName.value.trim())
-  body.set('standards', String(standards.value))
-  body.set('discovery', String(discovery.value))
-  body.set('scanner', scanner.value)
+  body.set('execution_mode',mode.value)
+  body.set('trace_enabled',String(recordTrace.value))
   busy.value = true
   try {
-    const scan = await post<Job>('/scans', body)
-    await router.push('/scans/' + scan.id)
+    const scan = await post<{id:string}>('/security-agent/uploads', body)
+    await router.push('/operations/' + scan.id)
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -43,7 +41,7 @@ async function submit() {
 
 <template>
   <header class="page-header">
-    <div><h1>新建扫描</h1><p class="subtitle">上传项目 ZIP，后台将自动识别支持的语言。</p></div>
+    <div><h1>新建扫描</h1><p class="subtitle">上传项目 ZIP，直接启动 AI 信息收集，无需先运行静态扫描。</p></div>
   </header>
   <section class="panel narrow">
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
@@ -54,19 +52,13 @@ async function submit() {
       <el-form-item label="代码 ZIP（最大 32 MiB）">
         <input class="upload" type="file" accept=".zip,application/zip" required aria-label="代码 ZIP" @change="chooseFile">
       </el-form-item>
-      <el-form-item label="扫描引擎">
-        <el-select v-model="scanner" aria-label="扫描引擎">
-          <el-option v-for="(label, key) in scannerLabels" :key="key" :value="key" :label="label" />
-        </el-select>
+      <el-form-item label="执行模式">
+        <el-select v-model="mode"><el-option value="model" label="AI 信息收集"/><el-option value="simulation" label="明确标记的模拟模式"/></el-select>
       </el-form-item>
-      <el-form-item label="扫描选项">
-        <div class="actions">
-          <el-checkbox v-model="standards">安全规范检查</el-checkbox>
-          <el-checkbox v-model="discovery">漏洞挖掘</el-checkbox>
-        </div>
-      </el-form-item>
+      <el-form-item><el-checkbox v-model="recordTrace">记录模型对话</el-checkbox></el-form-item>
+      <el-alert title="当前仅开放信息收集，不读取普通函数体或调查漏洞；完成后停止。" type="info" :closable="false"/>
       <el-button native-type="submit" type="primary" :loading="busy" :disabled="busy || !projectName.trim()">
-        启动扫描
+        启动信息收集
       </el-button>
     </el-form>
   </section>

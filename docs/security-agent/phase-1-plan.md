@@ -1,5 +1,6 @@
 # Phase 1 实施计划
 
+> 历史批次记录：旧运行入口已在后续清理中删除，当前状态以 [清理验收](retired-cleanup.md) 为准。
 基线为 Full Rewrite Specification V1.0 第八、九、十九、二十、二十一、二十六部分。只实施信息收集，不进入威胁面和漏洞调查。
 
 1. 受限 Repository / Declaration / Configuration / Git Gateway 输出声明性元数据。语法解析器可以在内部解析源文件，但不提取、输出普通函数体，不建立调用图。只允许已知声明节点、路由注册的声明参数和导出符号；动态内容记录未知。

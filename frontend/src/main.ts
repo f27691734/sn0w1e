@@ -15,6 +15,7 @@ const router = createRouter({
     { path: '/', component: () => import('./pages/Dashboard.vue') },
     { path: '/scans/new', component: () => import('./pages/NewScan.vue') },
     { path: '/scans', component: () => import('./pages/Scans.vue') },
+    { path: '/operations/:id', component: () => import('./pages/SecurityOperation.vue') },
     { path: '/scans/:id', component: () => import('./pages/ScanDetail.vue') },
     { path: '/findings', component: () => import('./pages/Findings.vue') },
     { path: '/findings/:id', component: () => import('./pages/FindingDetail.vue') },

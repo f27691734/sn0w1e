@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
-    "test:agent-progress": "node scripts/test-agent-progress.mjs"
+    "build": "vue-tsc --noEmit && vite build"
   },
   "dependencies": {
     "axios": "^1.13.5",

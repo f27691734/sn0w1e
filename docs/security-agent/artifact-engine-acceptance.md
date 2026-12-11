@@ -1,5 +1,6 @@
 # Artifact Engine 批次验收报告
 
+> 历史批次记录：旧运行入口已在后续清理中删除，当前状态以 [清理验收](retired-cleanup.md) 为准。
 日期：2026-12-10。基线：[Full Rewrite Specification V1.0](full-rewrite-specification.md)。前序独立 Core：[历史验收](core-acceptance.md)。本批不进行生产部署，不切换旧入口，不清理用户数据库。
 
 ## 结论与范围

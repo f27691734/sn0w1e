@@ -127,7 +127,7 @@ def test_active_dispatch_failure_and_stale_reports(report_ready, monkeypatch):
     identifier = client.post(url, json={}).json()["data"]["id"]
     assert client.post(url, json={}).status_code == 409
     assert client.get(f"/api/v1/reports/{identifier}/download/json").status_code == 409
-    assert client.post(f"/api/v1/scans/{job}/agent-runs", json={}).status_code == 409
+    assert client.post(f"/api/v1/scans/{job}/agent-runs", json={}).status_code == 404
     with factory.begin() as session:
         report = session.get(Report, identifier)
         report.status, report.started_at = "running", utcnow() - timedelta(minutes=6)
