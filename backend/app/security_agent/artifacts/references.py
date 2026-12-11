@@ -43,7 +43,7 @@ class ReferenceResolver:
             value = self.evidence_verifier(UUID(key))
             if (str(value.get("operation_id")) == str(self.operation.operation_id)
                     and str(value.get("snapshot_id")) == str(self.operation.snapshot_id) and value.get("verified") is True):
-                return {"kind": kind, "id": key, "data": {}, "locations": value.get("locations", [])}
+                return {"kind": kind, "id": key, "data": value.get("data", {}), "locations": value.get("locations", [])}
         raise AgentError("artifact_evidence_reference_invalid")
 
     def check(self, visible):

@@ -17,7 +17,7 @@ from ..schemas.common import Contract, ModelIdentity
 PROTOCOL = "security-agent-artifacts/1.0"
 ACTION_POLICY = """工具协议为 JSON actions。只返回一个 JSON 对象。
 调用工具：{"action":"tools","calls":[{"name":"已授权工具名","arguments":{}}]}。
-提交阶段产物：{"action":"submit_artifacts","submission":符合 StageSubmission 的对象}。
+提交结构化结果：{"action":"submit_artifacts","submission":符合当前用户消息 submission_schema 的阶段或子任务对象}。
 工具请求仍须由 Python 批准。禁止输出或执行 Python、Shell、网络指令。"""
 
 
@@ -51,7 +51,10 @@ class CoreMock:
     """Exercise metadata tools and the completion gate; never invent audit output."""
     def complete(self, messages, tools):
         request = json.loads(next(item["content"] for item in messages if item["role"] == "user"))
-        if request.get("execution_kind") == "information_collection":
+        if request.get("phase") == 2:
+            from .threat_mock import response
+            return response(request, messages)
+        if request.get("execution_kind") in {"information_collection", "threat_surface"}:
             from .recon_mock import response
             return response(request, messages)
         if request.get("artifact_contract"):

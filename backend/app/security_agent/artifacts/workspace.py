@@ -123,6 +123,10 @@ class ArtifactWorkspace:
                 issues.append(ValidationIssue(path=path, code="artifact_missing"))
                 continue
             errors, refs = validator.validate(row, requirement)
+            if self.contract.completion.require_evidence_references and not any(ref.startswith("evidence:") for ref in refs):
+                errors = (*errors, ValidationIssue(path=path, code="artifact_evidence_reference_required"))
+            if self.contract.completion.require_upstream_artifacts and not any(ref.startswith("artifact:") for ref in refs):
+                errors = (*errors, ValidationIssue(path=path, code="artifact_upstream_reference_required"))
             if row.status == "validated" and errors:
                 raise AgentError("artifact_validated_integrity_failed")
             if path not in submitted:

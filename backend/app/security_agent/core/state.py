@@ -15,6 +15,7 @@ class OperationStatus(StrEnum):
     awaiting_artifact_validation = "awaiting_artifact_validation"
     artifacts_validated = "artifacts_validated"
     phase_1_completed = "phase_1_completed"
+    phase_2_completed = "phase_2_completed"
     failed = "failed"
     cancelled = "cancelled"
 
@@ -23,7 +24,7 @@ class OperationRequest(Contract):
     snapshot_id: UUID
     task_description: str = Field(default="收集当前仓库的文件元数据，准备信息收集阶段产物。", min_length=1, max_length=4000)
     execution_mode: str = Field(default="simulation", pattern=r"^(simulation|model)$")
-    execution_kind: str = Field(default="information_collection", pattern=r"^(core_probe|artifact_contract|information_collection)$")
+    execution_kind: str = Field(default="information_collection", pattern=r"^(core_probe|artifact_contract|information_collection|threat_surface)$")
     policy: ExecutionPolicy = Field(default_factory=lambda: ExecutionPolicy(max_model_attempts=192,max_iterations=48,max_tool_calls=256,context_bytes=96000,max_session_seconds=7200))
 
 
@@ -60,7 +61,7 @@ class OperationState(Contract):
             raise ValueError("Trace budget exceeded.")
         if self.status == OperationStatus.failed and not self.error_code:
             raise ValueError("Failed operations require a reason.")
-        if self.status in {OperationStatus.artifacts_validated, OperationStatus.phase_1_completed} and self.artifact_manifest_id is None:
+        if self.status in {OperationStatus.artifacts_validated, OperationStatus.phase_1_completed, OperationStatus.phase_2_completed} and self.artifact_manifest_id is None:
             raise ValueError("Validated artifact status requires a committed manifest.")
         return self
 

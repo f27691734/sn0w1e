@@ -38,8 +38,8 @@ onMounted(loadOperations)
     <div><h1>扫描任务</h1><p class="subtitle">查看进度和后台执行记录。</p></div>
     <RouterLink class="el-button el-button--primary" to="/scans/new">新建扫描</RouterLink>
   </header>
-  <section class="panel"><h2>AI 信息收集任务</h2><el-button @click="loadOperations">刷新</el-button>
-    <el-table :data="operations" empty-text="暂无AI任务"><el-table-column label="任务"><template #default="{row}"><RouterLink :to="'/operations/'+row.id">{{ row.id }}</RouterLink></template></el-table-column><el-table-column label="状态"><template #default="{row}">{{ operationLabels[row.state.status] || row.state.status }}</template></el-table-column></el-table>
+  <section class="panel"><h2>AI 分析任务</h2><el-button @click="loadOperations">刷新</el-button>
+    <el-table :data="operations" empty-text="暂无AI任务"><el-table-column label="任务"><template #default="{row}"><RouterLink :to="'/operations/'+row.id">{{ row.id }}</RouterLink></template></el-table-column><el-table-column label="阶段"><template #default="{row}">{{ row.state.phase === 2 ? '威胁面分析' : '信息收集' }}</template></el-table-column><el-table-column label="状态"><template #default="{row}">{{ operationLabels[row.state.status] || row.state.status }}</template></el-table-column></el-table>
   </section>
   <section class="panel"><h2>独立规则扫描与历史任务</h2>
     <div class="controls">

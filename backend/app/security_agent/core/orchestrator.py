@@ -47,15 +47,20 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
         recon = None
         task = None
         preparing = False
+        threat = None
         if state.artifact_contract_hash:
             workspace = ArtifactWorkspace(session, store, state, current_work, loader)
-        if state.request.execution_kind == "information_collection":
+        if int(state.phase) == 1 and state.request.execution_kind in {"information_collection", "threat_surface"}:
             preparing = not current_work.recon_state
             recon = ReconWorkspace(workspace, repository, active)
             recon.prepare()
             task = recon.active_task()
         outcome, error, manifest_id = "pending", None, None
-        if preparing:
+        if int(state.phase) == 2:
+            from ..phase2.execution import turn
+            checkpoint, outcome, error, manifest_id, threat = turn(state, current_work, workspace, tools, model, loader,
+                lambda: (active(), reserve_model_attempt(factory, lease)), active, buffer)
+        elif preparing:
             checkpoint = {}
             buffer.observe("recon_catalogue_prepared", {"assets": len(recon.cache()["files"]),
                 "tasks": len(recon.state.tasks), "model_call_deferred": True})
@@ -133,6 +138,8 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             workspace.save()
         if recon:
             recon.save()
+        if threat:
+            threat.save()
         status = current.status
         if outcome == "paused":
             status = OperationStatus.paused
@@ -145,7 +152,7 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             updates["error_code"] = error
         save(row, evolve(current, **updates))
         buffer.observe("checkpoint_saved", {"iteration": result.iterations if "result" in locals() else 0, "tools_used": result.tools_used if "result" in locals() else 0,
-            "stage_completed": False, "artifact_state": outcome})
+            "stage_completed": outcome in {"phase_1_completed", "phase_2_completed"}, "artifact_state": outcome})
         buffer.flush(session)
         session.commit()
         store.staged.clear()
@@ -185,5 +192,7 @@ def step(factory, identifier, storage, model, **options):
         lease = claim(session, identifier)
     if lease:
         execute(factory, lease, storage, model, **options)
+    from ..phase2.transition import advance_pipeline
+    advance_pipeline(factory, identifier, options.get("artifact_store") or ArtifactStore(), options.get("loader"))
     with factory() as session:
         return read(session.get(Operation, str(identifier)))

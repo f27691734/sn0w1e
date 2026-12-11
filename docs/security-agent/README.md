@@ -1,6 +1,6 @@
 # Security Audit Agent 全新重写
 
-设计基线：[用户完整任务书](full-rewrite-specification.md)。[本批验收报告](phase-1-acceptance.md)。当前批次：**Phase 1 信息收集**，流程和边界见[实现说明](phase-1.md)。Phase 1 工程闭环已实现，真实内部模型语义尚待验收；Phase 2/3 未实现；这不是可替换现有审计的完整版本。本轮清理后前端新建任务连接当前 Phase 1，未进行生产部署。
+设计基线：[用户完整任务书](full-rewrite-specification.md)。[本批验收报告](phase-2-acceptance.md)。当前批次：**Phase 2 威胁面分析**，流程和边界见[实现说明](phase-2.md)。Phase 1–2 工程闭环已实现，真实内部模型语义尚待内网验收；Phase 3 未实现，未进行生产部署。
 
 本次核心代码位于 `backend/app/security_agent`，禁止导入 `app.agent`、`app.agent_v2` 内部模块。旧实现在本次清理后仅留在 Git 历史；重写不受其 State、候选选择、Prompt、结果表或发布流程约束。
 
@@ -19,15 +19,15 @@
 - 按元数据大小拆分的独立 LLM 会话、统一 Project Profile、事实/推断/未知隔离。
 - 实际 Markdown 写入、YAML 契约、来源校验、不可变修订和完整 Manifest。
 - 同 Operation / Session 有限修复，合格文件只读，上游产物只读与完整读取检查。
-- 五张实际使用的数据库表，增量迁移 `0013`、`0014`、`0015`；0015 只新增 WorkItem.recon_state。
+- 五张实际使用的数据库表，增量迁移 `0013`–`0016`；0015/0016 分别只新增 WorkItem.recon_state/threat_state。
 
 当前工具允许元数据枚举、受限声明/依赖/构建/部署/Git 元数据、当前阶段 Skill 资源和受限产物读写。没有一般源代码读取、Shell、网络访问、Finding 发布和人工状态修改工具。
 
 ## 明确的完成边界
 
-显式 `core_probe` 模式仍只进入 `awaiting_artifact_validation`。显式 `artifact_contract` 模式用于文件契约探针，通过后进入 `artifacts_validated`。默认 `information_collection` 执行真实 Phase 1 工作流，工程门禁通过后进入 `phase_1_completed`，并停止。
+显式 `core_probe` 模式仍只进入 `awaiting_artifact_validation`。显式 `artifact_contract` 模式用于文件契约探针，通过后进入 `artifacts_validated`。默认 `information_collection` 执行真实 Phase 1 工作流，工程门禁通过后进入 `phase_1_completed`，并停止。新上传使用 `threat_surface`，执行 Phase 1 → Phase 2，最终停在 `phase_2_completed`。
 
-`awaiting_artifact_validation` 不表示已写入 Markdown。`artifacts_validated` 表示契约中的实际文件已经写入且通过程序校验，**不表示项目审计阶段完成或所有自然语言判断真实**。Phase 1 不进行漏洞识别；Phase 2/3、完整安全审计和最终报告尚未实现。Mock 一律标记 simulation=true。
+`awaiting_artifact_validation` 不表示已写入 Markdown。`artifacts_validated` 表示契约中的实际文件已经写入且通过程序校验，**不表示项目审计阶段完成或所有自然语言判断真实**。Phase 1 不进行漏洞识别；Phase 3、完整安全审计和最终报告尚未实现。Mock 一律标记 simulation=true。
 
 Stage 手册、能力、角色和模板是服务器可信执行资源，按用户任务书落盘；它们不是已执行的审计产物。Phase 4–6 没有可加载的执行文件或运行流程。
 
@@ -49,10 +49,12 @@ flowchart TD
     Graph --> Checkpoint[JSON Checkpoint + fencing 提交]
     Tool --> Writer[受限 Markdown Writer]
     Graph --> Gate[Artifact Validator / 有限修复]
-    Gate --> Manifest[完整 Manifest / phase_1_completed]
+    Gate --> Manifest[Phase 1 完整 Manifest]
+    Manifest --> Threat[独立 Phase 2 主会话与接口评估]
+    Threat --> Complete[威胁模型 + 五份产物 / phase_2_completed]
 ```
 
-一次模型会话只处理一个阶段或子任务。引擎只允许通过校验后的产物传递阶段信息，不共享旧 Agent 对话历史；产品阶段切换尚未实现。
+一次模型会话只处理一个阶段或子任务。引擎只允许通过校验后的产物传递阶段信息，不共享旧 Agent 对话历史；Phase 1 → Phase 2 使用校验后的产物和冻结元数据切换，具体工作流见 phase-2.md。
 
 ## 开发环境运行
 
@@ -98,7 +100,7 @@ POST /api/v1/security-agent/operations
 
 只在 HTTP 中创建任务、验证上传包并派发消息，不在请求中运行模型。Broker 故障时任务仍保存为 queued，响应 dispatched=false，可显式 recover 或由定时 sweep 恢复。
 
-没有 Worker 时可以显式运行开发 CLI；默认执行信息收集，停止在 Phase 1，不进入漏洞识别：
+没有 Worker 时可以显式运行开发 CLI；按任务 execution_kind 执行，最晚停止在 Phase 2，不进入漏洞识别：
 
 ```bash
 .venv/bin/python -m app.security_agent.cli <operation-id>
@@ -156,7 +158,7 @@ JSON 动作示例：
 - security_agent_artifacts
 - security_agent_manifests
 
-0013 建立前三张 Core 表；0014 增加后两张实际使用的产物表和 WorkItem.artifact_state；0015 只增量增加 WorkItem.recon_state，不清空现有业务数据。
+0013 建立前三张 Core 表；0014 增加后两张实际使用的产物表和 WorkItem.artifact_state；0015/0016 只增量增加 WorkItem.recon_state/threat_state，不清空现有业务数据。
 
 新数据存在时拒绝破坏性降级。迁移同时预检旧 R4–R7 的数据保护，避免 SQLite 部分降级。用户已经允许清理本项目数据并重新部署，但本轮仅清理源码，没有执行用户数据库清理、Docker 全局操作或部署。完整新流程验收后再交付重部署包与本项目专用清理步骤。
 
@@ -166,22 +168,22 @@ JSON 动作示例：
 2. Agent Core：已交付，历史验收见 core-acceptance.md。
 3. Artifact Engine：前序已交付，历史验收见 artifact-engine-acceptance.md。
 4. Phase 1：本批交付，受限声明收集、独立 LLM 子任务、Project Profile 和五个实际 Markdown 产物，详见 phase-1.md。
-5. Phase 2：威胁面分析，五个实际 Markdown 产物。
+5. Phase 2：本批交付，共享威胁上下文、接口全覆盖评估、元数据证据、版本化模型和五个实际 Markdown 产物。
 6. Phase 3：全量基础审计、五种主动调查、双向路径、静态控制核查和候选。
 7. 综合验收：四文件 Controller → Service A–E 场景和五语言，包含真实内网模型。
 
-每批测试后停止等待验收。本次不进入 Phase 2/3，也不实现未来 Phase 4–6、Challenge Review、False Positive Reflection、最终报告、PoC 或动态验证。
+每批测试后停止等待验收。本次不进入 Phase 3，也不实现未来 Phase 4–6、Challenge Review、False Positive Reflection、最终报告、PoC 或动态验证。
 
-## 内网真实模型信息收集验收
+## 内网真实模型两阶段验收
 
 Cloud 本轮没有内部模型凭据和可用连接，未运行真实内部模型验收。HTTP MockTransport 只验证协议和运行机制，不证明语义质量。
 
 在能访问公司模型的开发环境填写上述环境变量后运行：
 
 ```bash
-backend/.venv/bin/python scripts/test-security-agent-model.py --scope information_collection --protocol native --report /tmp/security-agent-model-smoke.json
+backend/.venv/bin/python scripts/test-security-agent-model.py --scope threat_surface --protocol native --report /tmp/security-agent-model-smoke.json
 ```
 
-如使用 JSON 动作协议，将 native 改为 json_actions。脚本只在临时目录创建合成 ZIP 和独立 SQLite 数据库，不连接部署数据库、不创建静态扫描任务。必须观察真实模型的多轮工具交互、实际产物及 Checkpoint，成功状态为 phase_1_completed，但仍需人工核对语义质量。回执包含脱敏原始交互，权限 0600；实际 Markdown 保留到旁边独立目录。历史探针可显式选择 --scope core_probe 或 artifact_contract。实际项目可额外提供 --archive /path/to/project.zip。
+如使用 JSON 动作协议，将 native 改为 json_actions。脚本只在临时目录创建合成 ZIP 和独立 SQLite 数据库，不连接部署数据库、不创建静态扫描任务。必须观察真实模型的多轮工具交互、实际产物及 Checkpoint，成功状态为 phase_2_completed，但仍需人工核对语义质量。回执包含脱敏原始交互，权限 0600；实际 Markdown 保留到旁边独立目录。历史探针可显式选择 --scope core_probe 或 artifact_contract。实际项目可额外提供 --archive /path/to/project.zip。
 
 这不是四文件漏洞识别验收；该真实语义验收在 Phase 3 实现后执行 A–E 正负用例。

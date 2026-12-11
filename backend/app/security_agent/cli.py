@@ -1,4 +1,4 @@
-"""Explicit development runner; stops after Phase 1, never enters Phase 2."""
+"""Explicit development runner; executes the selected scope, stops before Phase 3."""
 import argparse
 import json
 from uuid import UUID
@@ -15,7 +15,7 @@ from .models import Operation
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation_id", type=UUID)
-    parser.add_argument("--max-steps", type=int, default=64)
+    parser.add_argument("--max-steps", type=int, default=256)
     args = parser.parse_args()
     with SessionLocal() as session:
         row = session.get(Operation, str(args.operation_id))
@@ -28,7 +28,7 @@ def main():
         if state.status not in {"queued", "running"}:
             break
     print(json.dumps(state.model_dump(mode="json"), ensure_ascii=False))
-    return 0 if state.status in {"phase_1_completed", "artifacts_validated", "awaiting_artifact_validation"} else 1
+    return 0 if state.status in {"phase_2_completed", "phase_1_completed", "artifacts_validated", "awaiting_artifact_validation"} else 1
 
 
 if __name__ == "__main__":

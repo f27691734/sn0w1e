@@ -22,11 +22,11 @@ class ExecutionPolicy(Contract):
 
 class CoreCapabilities(Contract):
     engine: str = "security_agent"
-    batch: str = "information_collection"
+    batch: str = "threat_surface"
     direct_snapshot_entry: bool = True
     requires_static_scan: bool = False
     stage_completion_available: bool = True
     artifact_engine_available: bool = True
     artifact_contract_execution_available: bool = True
-    executable_product_phases: tuple[int, ...] = (1,)
+    executable_product_phases: tuple[int, ...] = (1, 2)
     simulation_available: bool = True

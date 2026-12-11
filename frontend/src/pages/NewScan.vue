@@ -41,7 +41,7 @@ async function submit() {
 
 <template>
   <header class="page-header">
-    <div><h1>新建扫描</h1><p class="subtitle">上传项目 ZIP，直接启动 AI 信息收集，无需先运行静态扫描。</p></div>
+    <div><h1>新建扫描</h1><p class="subtitle">上传项目 ZIP，直接启动 AI 信息收集和威胁面分析，无需先运行静态扫描。</p></div>
   </header>
   <section class="panel narrow">
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
@@ -53,12 +53,12 @@ async function submit() {
         <input class="upload" type="file" accept=".zip,application/zip" required aria-label="代码 ZIP" @change="chooseFile">
       </el-form-item>
       <el-form-item label="执行模式">
-        <el-select v-model="mode"><el-option value="model" label="AI 信息收集"/><el-option value="simulation" label="明确标记的模拟模式"/></el-select>
+        <el-select v-model="mode"><el-option value="model" label="AI 分析"/><el-option value="simulation" label="明确标记的模拟模式"/></el-select>
       </el-form-item>
       <el-form-item><el-checkbox v-model="recordTrace">记录模型对话</el-checkbox></el-form-item>
-      <el-alert title="当前仅开放信息收集，不读取普通函数体或调查漏洞；完成后停止。" type="info" :closable="false"/>
+      <el-alert title="当前执行信息收集 → 威胁面分析；不读取普通函数体，不确认漏洞，Phase 2 完成后停止。" type="info" :closable="false"/>
       <el-button native-type="submit" type="primary" :loading="busy" :disabled="busy || !projectName.trim()">
-        启动信息收集
+        启动 AI 分析
       </el-button>
     </el-form>
   </section>

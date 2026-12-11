@@ -1,5 +1,5 @@
 """Own Celery entry. Never routes work through a legacy Agent worker."""
-from sqlalchemy import select
+from sqlalchemy import select, or_, and_
 
 from app.db import SessionLocal
 from app.storage import get_storage
@@ -23,6 +23,9 @@ def core_step(identifier):
     import os
     if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         return
+    from .phase2.transition import advance_pipeline
+    from .artifacts.store import ArtifactStore
+    advance_pipeline(SessionLocal, identifier, ArtifactStore())
     with SessionLocal() as session:
         row = session.get(Operation, str(identifier))
         if row is None or row.status not in {"queued", "running"}:
@@ -45,6 +48,7 @@ def core_step(identifier):
                 event(session, failed, "execution_failed", {"error_code": exc.code})
         return
     execute(SessionLocal, lease, get_storage(), model)
+    advance_pipeline(SessionLocal, identifier, ArtifactStore())
     with SessionLocal() as session:
         result = read(session.get(Operation, str(identifier)))
     if result.status == "running":
@@ -57,6 +61,7 @@ def sweep():
     if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         return
     with SessionLocal() as session:
-        identifiers = session.scalars(select(Operation.id).where(Operation.status.in_(["queued", "running"])).limit(100)).all()
-    for identifier in identifiers:
-        enqueue(identifier)
+        rows = session.scalars(select(Operation).where(or_(Operation.status.in_(["queued", "running"]),and_(Operation.status=="phase_1_completed",Operation.state["request"]["execution_kind"].as_string()=="threat_surface"))).limit(100)).all()
+    for row in rows:
+        if row.status != "phase_1_completed" or read(row).request.execution_kind == "threat_surface":
+            enqueue(row.id)

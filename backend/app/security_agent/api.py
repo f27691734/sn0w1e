@@ -21,7 +21,7 @@ from .schemas.common import Contract
 def enabled():
     import os
     if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
-        raise HTTPException(503, "Security Agent Core is disabled. This batch is not a complete audit engine.")
+        raise HTTPException(503, "Security Agent is disabled.")
 
 
 router = APIRouter(prefix="/api/v1/security-agent", dependencies=[Depends(enabled)])
@@ -86,7 +86,7 @@ def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, 
         stored = storage.save(archive.file)
         repository = RepositoryGateway(session, storage)
         snapshot = repository.accept_upload(stored, project_name.strip())
-        request = OperationRequest(snapshot_id=snapshot.id, execution_mode=execution_mode, policy=policy)
+        request = OperationRequest(snapshot_id=snapshot.id, execution_mode=execution_mode, execution_kind="threat_surface", policy=policy)
         row = create(session, repository, model, request)
         session.commit()
     except Exception as exc:
@@ -104,7 +104,7 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     row = require(session, operation_id)
     work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(read(row).phase)))
     response.headers["Cache-Control"] = "no-store"
-    completed = bool(work.recon_state.get("phase_completed")) and read(row).status == "phase_1_completed"
+    completed = read(row).status in {"phase_1_completed", "phase_2_completed"}
     return Envelope(data={"id": row.id, "state": read(row).model_dump(mode="json"),
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
@@ -113,6 +113,9 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
         "stage_completed": completed, "vulnerability_audit_performed": False,
         "recon_tasks": {"total": len(work.recon_state.get("tasks", [])), "complete": len(work.recon_state.get("completed_task_ids", [])),
             "failed": sum(t["status"] == "failed" for t in work.recon_state.get("tasks", []))},
+        "threat_tasks": {"total":len(work.threat_state.get("tasks",[])),
+            "complete":sum(t["status"]=="complete" for t in work.threat_state.get("tasks",[])),
+            "failed":sum(t["status"]=="failed" for t in work.threat_state.get("tasks",[]))},
         "artifact_engine_available": read(row).artifact_contract_hash is not None,
         "artifact_contract_validated": read(row).artifact_manifest_id is not None})
 
@@ -199,18 +202,23 @@ def artifact_content(operation_id: UUID, artifact_id: UUID, response: Response, 
 
 
 @router.get("/operations/{operation_id}/manifest")
-def artifact_manifest(operation_id: UUID, response: Response, session=Depends(get_session)) -> Envelope[dict]:
+def artifact_manifest(operation_id: UUID, response: Response, phase: Annotated[int|None, Query(ge=1,le=2)]=None, session=Depends(get_session)) -> Envelope[dict]:
     from .artifacts.manifest import StageCompletionGate
     from .artifacts.store import ArtifactStore
     state = read(require(session, operation_id))
+    if phase is not None:
+        record=session.scalar(select(ManifestRecord).where(ManifestRecord.operation_id==str(operation_id),ManifestRecord.phase==phase))
+        state=state.model_copy(update={"artifact_manifest_id":UUID(record.id) if record else None})
     if state.artifact_manifest_id is None:
         raise HTTPException(409, "No complete validated artifact manifest is available.")
     try:
         manifest = StageCompletionGate(session, ArtifactStore()).verify(state.artifact_manifest_id, state)
     except AgentError as exc:
         raise HTTPException(409, exc.code) from None
+    work=session.get(WorkItem,session.get(ManifestRecord,str(manifest.id)).work_id)
+    completed=work.status in {"phase_1_completed","phase_2_completed"}
     response.headers["Cache-Control"] = "no-store"
-    return Envelope(data={"manifest": manifest.model_dump(mode="json"), "stage_completed": state.status == "phase_1_completed",
+    return Envelope(data={"manifest": manifest.model_dump(mode="json"), "stage_completed": completed,
         "validation_scope": "artifact_contract", "product_audit_performed": False})
 
 
@@ -220,9 +228,11 @@ def recon_workspace(session,operation_id):
     from .core.skill_loader import SkillLoader
     from .phase1.workspace import ReconWorkspace
     state=read(require(session,operation_id))
-    if state.request.execution_kind!='information_collection':raise HTTPException(409,'Not a Phase 1 operation.')
+    if state.request.execution_kind not in {'information_collection','threat_surface'}:raise HTTPException(409,'Not a Phase 1 operation.')
     work=session.scalar(select(WorkItem).where(WorkItem.operation_id==str(operation_id),WorkItem.phase==1))
     if not work.recon_state:raise HTTPException(409,'Metadata collection has not started.')
+    from .gateways.threat_gateway import phase_one_scope
+    state,work=phase_one_scope(session,state)
     return ReconWorkspace(ArtifactWorkspace(session,ArtifactStore(),state,work,SkillLoader()),None)
 
 
@@ -234,7 +244,7 @@ def project_profile(operation_id:UUID,response:Response,session=Depends(get_sess
     response.headers['Cache-Control']='no-store'
     return Envelope(data={'summary':cache['summary'],'history':cache['history'],
         'project_profile':recon.state.profile.model_dump(mode='json') if recon.state.profile else None,
-        'stage_completed':recon.state.phase_completed and recon.operation.status=='phase_1_completed','vulnerability_audit_performed':False,
+        'stage_completed':recon.state.phase_completed,'vulnerability_audit_performed':False,
         'simulation':recon.operation.identity.simulation})
 
 
@@ -281,5 +291,87 @@ def retry_recon_task(operation_id:UUID,task_id:UUID,session=Depends(get_session)
     save(row,evolve(state,status=OperationStatus.running,error_code=None))
     event(session,read(row),'recon_task_retry_requested',{'task_id':str(task_id),'previous_session_id':str(previous_session),
         'budgets_reset':False,'completed_tasks_preserved':True})
+    session.commit()
+    return Envelope(data={'task_id':str(task_id),'dispatched':dispatch(operation_id)})
+
+
+@router.post('/operations/{operation_id}/phase-2',status_code=202)
+def start_threat_surface(operation_id:UUID,session=Depends(get_session)) -> Envelope[dict]:
+    from .artifacts.store import ArtifactStore
+    from .phase2.transition import begin_phase_two
+    try:
+        row=begin_phase_two(session,operation_id,ArtifactStore())
+        session.commit()
+    except AgentError as exc:
+        session.rollback()
+        raise HTTPException(409,exc.code) from None
+    return Envelope(data={'id':row.id,'state':read(row).model_dump(mode='json'),'dispatched':dispatch(row.id)})
+
+
+def threat_workspace(session,operation_id):
+    from .artifacts.store import ArtifactStore
+    from .artifacts.workspace import ArtifactWorkspace
+    from .core.skill_loader import SkillLoader
+    from .phase2.workspace import ThreatWorkspace
+    state=read(require(session,operation_id))
+    if int(state.phase)!=2:raise HTTPException(409,'Phase 2 has not started.')
+    work=session.scalar(select(WorkItem).where(WorkItem.operation_id==str(operation_id),WorkItem.phase==2))
+    if not work or not work.threat_state:raise HTTPException(409,'Threat inputs have not been prepared.')
+    return ThreatWorkspace(ArtifactWorkspace(session,ArtifactStore(),state,work,SkillLoader()),SkillLoader())
+
+
+@router.get('/operations/{operation_id}/phase-2')
+def threat_surface(operation_id:UUID,response:Response,session=Depends(get_session)) -> Envelope[dict]:
+    try:
+        threat=threat_workspace(session,operation_id)
+        model=threat.published_model().model_dump(mode='json') if threat.state.model_ref else None
+    except AgentError as exc:raise HTTPException(409,exc.code) from None
+    response.headers['Cache-Control']='no-store'
+    return Envelope(data={'context':threat.state.context.model_dump(mode='json') if threat.state.context else None,
+        'context_version':str(threat.state.context_version) if threat.state.context_version else None,
+        'model':model,'interfaces':len(threat.inputs().interfaces),'stage_completed':threat.state.phase_completed,
+        'simulation':threat.operation.identity.simulation,'vulnerability_audit_performed':False})
+
+
+@router.get('/operations/{operation_id}/phase-2/tasks')
+def threat_tasks(operation_id:UUID,response:Response,session=Depends(get_session),
+        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=50)]=20) -> Envelope[dict]:
+    try:threat=threat_workspace(session,operation_id)
+    except AgentError as exc:raise HTTPException(409,exc.code) from None
+    response.headers['Cache-Control']='no-store'
+    return Envelope(data={'items':[task.model_dump(mode='json') for task in threat.state.tasks[cursor:cursor+limit]],
+        'total':len(threat.state.tasks),'next_cursor':cursor+limit if cursor+limit<len(threat.state.tasks) else None})
+
+
+@router.get('/operations/{operation_id}/phase-2/evidence/{evidence_id}')
+def threat_evidence(operation_id:UUID,evidence_id:UUID,response:Response,session=Depends(get_session)) -> Envelope[dict]:
+    try:
+        record=threat_workspace(session,operation_id).evidence.get(evidence_id)
+    except AgentError as exc:raise HTTPException(409,exc.code) from None
+    response.headers['Cache-Control']='no-store'
+    return Envelope(data=record.model_dump(mode='json'))
+
+
+@router.post('/operations/{operation_id}/phase-2/tasks/{task_id}/retry',status_code=202)
+def retry_threat_task(operation_id:UUID,task_id:UUID,session=Depends(get_session)) -> Envelope[dict]:
+    from uuid import uuid4
+    from .core.operation import save
+    from .core.state import evolve,OperationStatus
+    from .observability.events import event
+    row=session.scalar(select(Operation).where(Operation.id==str(operation_id)).with_for_update())
+    if row is None:raise HTTPException(404,'Operation not found.')
+    state=read(row)
+    if state.status!='paused' or state.error_code!='threat_tasks_incomplete':raise HTTPException(409,'Retry requires paused task failure.')
+    threat=threat_workspace(session,operation_id)
+    task=next((task for task in threat.state.tasks if task.id==task_id),None)
+    if task is None:raise HTTPException(404,'Task not found in this operation.')
+    if task.status!='failed':raise HTTPException(409,'Only a failed task may be retried.')
+    previous=task.session_id
+    threat.task_update(task,status='pending',session_id=uuid4(),result=None,error_code=None,
+        delivered_evidence_ids=(),delivered_interface_ids=(),delivered_context_indexes=(),context_read=False)
+    threat.update(task_checkpoint={})
+    threat.save();threat.work.status='pending'
+    save(row,evolve(state,status=OperationStatus.running,error_code=None))
+    event(session,read(row),'threat_task_retry_requested',{'task_id':str(task_id),'previous_session_id':str(previous),'budgets_reset':False})
     session.commit()
     return Envelope(data={'task_id':str(task_id),'dispatched':dispatch(operation_id)})

@@ -1,6 +1,6 @@
 # 应用和运行镜像更新
 
-当前版本只有一个 AI 引擎 Security Agent，完成到 Phase 1。源码清理移除了旧 V1/V2、动态验证和旧部署覆盖文件。
+当前版本只有一个 AI 引擎 Security Agent，完成到 Phase 2。源码清理移除了旧 V1/V2、动态验证和旧部署覆盖文件。
 
 应用包用于**当前运行布局**的后续更新：替换整个 application 目录，备份旧目录，再重建 backend、agent-worker、scanner-worker、frontend。不会仅复制新文件导致旧模块残留；不会操作 PostgreSQL/Redis 数据或其他 Compose 项目。
 
@@ -12,4 +12,4 @@ bash application-update/install.sh /data_disk/w00918904/sn0w1e
 
 依赖变化时先导入匹配的新运行镜像。联网打包使用 scripts/package-application.sh、scripts/package-runtime.sh 或 scripts/package-offline.sh；最终离线包需要 Python、Git、PyYAML、LangGraph、Tree-sitter、Semgrep、PDF 字体等全部运行依赖。
 
-本轮没有发布部署包或操作用户环境。真实内部模型语义尚待内网验收；Phase 2/3 尚未实现。
+本轮没有发布部署包或操作用户环境。真实内部模型语义尚待内网验收；Phase 3 尚未实现。Phase 2 说明见 SECURITY-AGENT/phase-2.md；数据库增量升级到 0016，本批没有增加运行依赖。
