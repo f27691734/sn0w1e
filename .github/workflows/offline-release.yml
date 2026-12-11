@@ -44,8 +44,8 @@ jobs:
           cd "$RUNNER_TEMP/ai-security-audit-offline"
           sha256sum -c SHA256SUMS
           cd "$RUNNER_TEMP"
-          tar -czf ai-security-audit-offline-linux-amd64.tar.gz ai-security-audit-offline
-          sha256sum ai-security-audit-offline-linux-amd64.tar.gz > ai-security-audit-offline-linux-amd64.tar.gz.sha256
+          tar -czf ai-security-audit-phase3-linux-amd64.tar.gz ai-security-audit-offline
+          sha256sum ai-security-audit-phase3-linux-amd64.tar.gz > ai-security-audit-phase3-linux-amd64.tar.gz.sha256
 
       - name: Publish release attachments
         env:
@@ -54,10 +54,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release_tag="offline-amd64-${GITHUB_SHA:0:12}"
+          release_tag="security-agent-phase3-amd64-${GITHUB_SHA:0:12}"
           gh release create "$release_tag" \
             --target "$GITHUB_SHA" \
-            --title "Security Agent Phase 1 offline deployment (Linux amd64)" \
-            --notes-file docs/clean-deployment.md \
-            "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz" \
-            "$RUNNER_TEMP/ai-security-audit-offline-linux-amd64.tar.gz.sha256"
+            --title "Security Agent Phase 1–3 offline deployment (Linux amd64, test)" \
+            --latest \
+            --notes-file docs/phase3-offline-deployment.md \
+            "$RUNNER_TEMP/ai-security-audit-phase3-linux-amd64.tar.gz" \
+            "$RUNNER_TEMP/ai-security-audit-phase3-linux-amd64.tar.gz.sha256" \
+            "scripts/reset-offline-test.sh#reset-sn0w1e-test.sh" \
+            "docs/phase3-offline-deployment.md#DEPLOY-PHASE3.md"
