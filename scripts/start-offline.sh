@@ -33,6 +33,9 @@ if [[ ! -e .env ]]; then
 fi
 
 chmod 0755 manage.sh
+if [[ ! -f compose.storage.yaml ]]; then
+  bash deployment-tools/project-storage.sh "$bundle_dir"
+fi
 compose=(./manage.sh)
 "${compose[@]}" config --quiet
 gzip -dc images.tar.gz | docker load

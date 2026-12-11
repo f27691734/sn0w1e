@@ -66,6 +66,10 @@ cp "$repo_dir/scripts/start-offline.sh" "$output_dir/start.sh"
 chmod 0755 "$output_dir/start.sh" "$output_dir/manage.sh"
 cp "$repo_dir/docs/clean-deployment.md" "$output_dir/README.md"
 cp "$repo_dir/.env.example" "$output_dir/.env.example"
+mkdir -p "$output_dir/deployment-tools"
+cp "$repo_dir/scripts/project-storage.sh" "$output_dir/deployment-tools/project-storage.sh"
+cp "$repo_dir/scripts/manage-deployment.sh" "$output_dir/deployment-tools/manage-deployment.sh"
+cp "$repo_dir/deploy/compose.storage.yaml" "$output_dir/deployment-tools/compose.storage.yaml"
 docker save \
   "ai-security-audit-backend:offline-$revision" \
   "ai-security-audit-frontend:offline-$revision" \

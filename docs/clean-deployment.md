@@ -20,11 +20,11 @@ docker compose ps
 
 服务为 frontend、backend、agent-worker、scanner-worker、postgres、redis。agent-worker 只消费 security-agent 队列，scanner-worker 只消费 scanner/reports。默认监听 0.0.0.0:8089，可通过 AUDIT_BIND_ADDRESS 与 AUDIT_PORT 调整。当前没有登录模块。
 
-前端新建任务默认使用真实模型；可以显式选择模拟模式。对话记录默认关闭，开启后会保留受限上下文的模型交互。当前任务只完成信息收集，不生成漏洞结论。
+前端新建任务默认使用真实模型；可以显式选择模拟模式。对话记录默认关闭，开启后会保留受限上下文的模型交互。当前任务执行信息收集、威胁面分析和代码调查，生成待人工复核的安全候选。
 
 ## 离线部署
 
-联网构建机器生成完整包的方法见 offline-deployment.md。将完整包带入内网后，在本项目根目录解压并执行 `bash start.sh`；后续使用 `./manage.sh ps`、`./manage.sh logs -f agent-worker`。
+联网构建机器生成完整包的方法见 offline-deployment.md。将完整包带入内网后，在本项目根目录解压，以 root 执行 `bash start.sh`；后续使用 `./manage.sh ps`、`./manage.sh logs -f agent-worker`。首次启动自动准备项目内 data 绑定目录；不会迁移全局 Docker Root。镜像层及有限容器日志仍由 Docker 管理，系统盘需有可用空间。
 
 目录包含 compose.yaml、compose.application.yaml、docker-compose、manage.sh、start.sh、application、images.tar.gz、.env.example、校验文件和 SECURITY-AGENT 文档。没有旧 V2 或 verification 覆盖文件。
 
