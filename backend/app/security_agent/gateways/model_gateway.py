@@ -13,6 +13,7 @@ from app.llm.config import settings
 from ..core.errors import AgentError
 from ..schemas.common import Contract, ModelIdentity
 from ..schemas.json_payload import json_payload
+from .model_diagnostics import response_summary, failure_summary
 
 
 PROTOCOL = "security-agent-artifacts/1.0"
@@ -99,10 +100,12 @@ class ModelGateway:
         for attempt in range(policy.max_transient_retries + 1):
             reserve()
             status = None
+            diagnostic = {}
             def observer(kind, payload):
-                nonlocal status
+                nonlocal status, diagnostic
                 if kind == "model_response":
                     status = payload.get("status_code")
+                    diagnostic = response_summary(payload)
                 observe(kind, self.sanitized(payload))
             try:
                 if isinstance(self.adapter, OpenAIAdapter):
@@ -112,7 +115,8 @@ class ModelGateway:
                     result = self.adapter.complete(wire_messages, wire_tools)
                     observer("model_response", result.model_dump(mode="json"))
                 result = ModelMessage.model_validate(self.sanitized(result.model_dump(mode="json")))
-            except LLMError:
+            except LLMError as exc:
+                observe("model_call_failed", {**failure_summary(exc, diagnostic), "attempt": attempt + 1})
                 transient = status is None or status in {408, 429, 502, 503, 504}
                 if not transient or attempt == policy.max_transient_retries:
                     raise AgentError("model_request_failed", retryable=transient) from None

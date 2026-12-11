@@ -34,7 +34,7 @@ try {
   ];
   const second = [entry(6, 'model_response', { format: 'openai_http', status_code: 200, body_complete: true, body: JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'call-2', function: { name: 'get_metadata', arguments: '{"limit":2}' } }] } }] }) })];
   let mode = 'normal';
-  let retried = false; const posted = [];
+  let retried = false; let synthesis=false; const posted = [];
   const seenCursors = [];
   await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url());
@@ -48,6 +48,7 @@ try {
       const after = Number(url.searchParams.get('after') || 0);
       data = { entries: mode === 'empty' ? [] : after === 0 ? first : second, next_after: mode === 'empty' || after > 0 ? null : 5, trace_truncated: mode !== 'empty' };
     } else if (url.pathname.endsWith('/artifacts') || url.pathname.endsWith('/events')) data = { entries: [] };
+    else if(synthesis) data={can_retry_synthesis:!retried,model_failure:{http_status:503},state:{phase:1,status:retried?'running':'failed',error_code:retried?null:'model_request_failed',identity:{model:'fixture',simulation:true},request:{execution_kind:'full_audit',policy:{trace_enabled:true}}},work:{artifact_errors:[]},recon_tasks:{complete:11,total:11,failed:0},threat_tasks:{complete:0,total:0,failed:0}};
     else data = { state: { phase: 1, status: retried?'running':'paused', error_code:retried?null:'recon_tasks_incomplete', identity: { model: 'trace-fixture', simulation: true }, request: { execution_kind: 'full_audit', policy: { trace_enabled: true } } }, work: { artifact_errors: [] }, recon_tasks: { complete: 1, total: 11, failed: 10 }, threat_tasks: { complete: 0, total: 0, failed: 0 } };
     await route.fulfill({ json: { data } });
   });
@@ -123,6 +124,12 @@ try {
   await page.getByRole('button',{name:'重试该子任务',exact:true}).click();
   await page.getByText('已提交该子任务重试；已成功结果保持不变。完成后会自动检查阶段门禁。',{exact:true}).waitFor();
   assert.deepEqual(posted,[`/api/v1/security-agent/operations/${id}/phase-1/tasks/failed-fixture/retry`]);
+  synthesis=true;retried=false;
+  await page.reload();
+  await page.getByText('子任务已全部通过；仍需主汇总生成 Project Profile、写入并校验五份产物，当前尚未完成阶段。',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'重试主汇总调用（保留子任务）',exact:true}).click();
+  await page.getByRole('heading',{name:'执行中',exact:true}).waitFor();
+  assert.equal(posted.at(-1),`/api/v1/security-agent/operations/${id}/retry-synthesis`);
   console.log('PASS: request/response/tool labels, nested and global collapse, both close controls, pagination, HTTP/mock/error/partial/empty states, late replies, text escaping and mobile layout.');
 } finally {
   await browser.close();

@@ -5,7 +5,7 @@ import ModelTraceViewer from '../components/ModelTraceViewer.vue'
 import { errorMessage, get, post, severityLabels } from '../api'
 import { operationLabels, type Operation } from '../security-agent-api'
 const id = String(useRoute().params.id)
-const detail = ref<{state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
+const detail = ref<{can_retry_synthesis?:boolean; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
 const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const events = ref<Array<{id:number;kind:string;payload:unknown}>>([])
 const content = ref('')
@@ -70,6 +70,13 @@ async function load() {
     if (data && (['queued','running'].includes(data.state.status) || (['phase_1_completed','phase_2_completed'].includes(data.state.status) && data.state.request.execution_kind==='full_audit') || (data.state.status==='phase_1_completed' && data.state.request.execution_kind==='threat_surface'))) timer=setTimeout(() => void load(),2500)
   } catch (cause) { if (!disposed) error.value=errorMessage(cause) }
 }
+const retryingSynthesis = ref(false)
+async function retrySynthesis() {
+  retryingSynthesis.value=true
+  try { await post('/security-agent/operations/'+id+'/retry-synthesis',{});await load() }
+  catch(cause){error.value=errorMessage(cause)}
+  finally{retryingSynthesis.value=false}
+}
 async function startPhase3() {
   try { await post('/security-agent/operations/'+id+'/phase-3',{}); await load() }
   catch(cause) { error.value=errorMessage(cause) }
@@ -129,6 +136,8 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     <h2>{{ operationLabels[detail.state.status] || detail.state.status }}</h2>
     <p>模型 {{ detail.state.identity.model }} · {{ detail.state.identity.simulation ? '模拟模式' : '真实模型' }}</p>
     <p v-if="detail.state.phase===1">信息收集任务 {{ detail.recon_tasks.complete }}/{{ detail.recon_tasks.total }} · 失败 {{ detail.recon_tasks.failed }}</p>
+    <p v-if="detail.state.phase===1 && detail.recon_tasks.total>0 && detail.recon_tasks.complete===detail.recon_tasks.total && detail.state.status!=='phase_1_completed'">子任务已全部通过；仍需主汇总生成 Project Profile、写入并校验五份产物，当前尚未完成阶段。</p>
+    <details v-if="detail.model_failure"><summary>最近模型调用诊断（不含响应正文）</summary><pre>{{ JSON.stringify(detail.model_failure,null,2) }}</pre></details>
     <p v-if="detail.state.phase===2">接口评估任务 {{ detail.threat_tasks.complete }}/{{ detail.threat_tasks.total }} · 失败 {{ detail.threat_tasks.failed }}</p>
     <div v-if="detail.state.phase===3 && audit">
       <p>基础审阅 {{ audit.summary.files_reviewed }}/{{ audit.summary.code_files }} 个代码文件 · 失败文件 {{ audit.summary.files_failed }} · 实际字节 {{ audit.summary.reviewed_bytes }}/{{ audit.summary.code_bytes }}</p>
@@ -138,6 +147,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     <p class="subtitle">信息收集 → 威胁面分析 → 代码调查。候选、未解析路径和覆盖缺口分别保留；覆盖完成不代表没有漏洞，最终裁决属于人工。</p>
     <el-alert v-if="detail.state.error_code" :title="detail.state.error_code" type="warning" :closable="false" />
     <div class="actions">
+      <el-button v-if="detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">重试主汇总调用（保留子任务）</el-button>
       <el-button v-if="detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>
       <el-button v-if="detail.state.phase===3" @click="loadCandidates()">查看安全候选</el-button>
       <el-button v-if="detail.state.phase===3" @click="loadAuditTasks">查看调查任务（前50项）</el-button>

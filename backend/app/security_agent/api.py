@@ -107,7 +107,13 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(read(row).phase)))
     response.headers["Cache-Control"] = "no-store"
     completed = read(row).status in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}
+    from .phase1.synthesis_retry import available
+    failure = session.scalar(select(Event).where(
+        Event.operation_id == row.id, Event.session_id == work.session_id,
+        Event.kind == "model_call_failed",
+    ).order_by(Event.id.desc()).limit(1))
     return Envelope(data={"id": row.id, "state": read(row).model_dump(mode="json"),
+        "can_retry_synthesis": available(read(row), work), "model_failure": failure.payload if failure else None,
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
             "artifact_repair_count": work.artifact_state.get("repair_count", 0),
@@ -138,6 +144,38 @@ def manage(operation_id: UUID, request: Control, session=Depends(get_session)) -
     if request.action == "resume":
         dispatch(row.id)
     return Envelope(data=read(row).model_dump(mode="json"))
+
+
+@router.post("/operations/{operation_id}/retry-synthesis", status_code=202)
+def retry_synthesis(operation_id: UUID, session=Depends(get_session)) -> Envelope[dict]:
+    from .phase1.synthesis_retry import available
+    from .core.operation import save
+    from .core.state import evolve, OperationStatus
+    from .observability.events import event
+
+    row = session.scalar(select(Operation).where(Operation.id == str(operation_id)).with_for_update())
+    if row is None:
+        raise HTTPException(404, "Operation not found.")
+    state = read(row)
+    work = session.scalar(select(WorkItem).where(
+        WorkItem.operation_id == row.id, WorkItem.phase == 1,
+    ).with_for_update())
+    if not available(state, work):
+        raise HTTPException(409, "Only failed model calls after completed reconnaissance tasks can resume, within original budgets.")
+    try:
+        model = configured_model(state.request.execution_mode, state.request.policy)
+    except AgentError as exc:
+        raise HTTPException(409, exc.code) from None
+    if model.identity.configuration_hash != state.identity.configuration_hash:
+        raise HTTPException(409, "Model configuration changed; restore the original configuration first.")
+    work.status, work.owner, work.lease_until = "pending", None, None
+    work.generation += 1
+    save(row, evolve(state, status=OperationStatus.running, error_code=None))
+    event(session, read(row), "recon_synthesis_retry_requested", {
+        "checkpoint_preserved": True, "completed_tasks_preserved": True, "budgets_reset": False,
+    })
+    session.commit()
+    return Envelope(data={"dispatched": dispatch(operation_id), "completed_tasks_preserved": True})
 
 
 @router.post("/operations/{operation_id}/recover", status_code=202)
