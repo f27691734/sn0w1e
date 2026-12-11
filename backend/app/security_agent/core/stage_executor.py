@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from langgraph.graph import END, START, StateGraph
 
 from ..schemas.common import StageSubmission
+from ..schemas.json_payload import json_payload
 from .checkpoint import SessionCheckpointer
 from .context_manager import bounded_result
 from .errors import AgentError
@@ -143,6 +144,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
 其余audit-plan.md、investigation-index.md、investigation-summary.md用write_artifact真实写中文分析，使用固定章节并引用实际evidence://UUID，准确记录任务和覆盖范围，不宣称最终安全。
 完成五份文件后提交StageSubmission，等待程序检查。产物修复保持原会话，只改失败文件，不能重新运行已完成调查。
 """
+        context += "\n结束提交仅返回符合 submission_schema 的 JSON 对象，不加 Markdown 代码块或额外说明。\n"
         payload = {
             "operation_id": str(op.operation_id),
             "session_id": str(op.session_id),
@@ -286,7 +288,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         state = SessionState.model_validate(channels["session"])
         if self.output_schema:
             try:
-                raw = channels["model_output"].get("content") or ""
+                raw = json_payload(channels["model_output"].get("content") or "")
                 if int(state.phase) == 3:
                     value = json.loads(raw)
                     owned = {
@@ -339,7 +341,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             }
         try:
             result = StageSubmission.model_validate_json(
-                channels["model_output"].get("content") or ""
+                json_payload(channels["model_output"].get("content") or "")
             )
             if (
                 result.operation_id != state.operation_id

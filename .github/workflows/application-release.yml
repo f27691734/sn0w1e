@@ -62,6 +62,7 @@ jobs:
           gh release create "application-${GITHUB_SHA:0:12}" \
             --target "$GITHUB_SHA" \
             --title "Application update" \
+            --latest=false \
             --notes-file docs/application-updates.md \
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz" \
             "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz.sha256" \

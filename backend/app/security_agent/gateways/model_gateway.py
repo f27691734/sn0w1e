@@ -12,6 +12,7 @@ from app.llm.config import settings
 
 from ..core.errors import AgentError
 from ..schemas.common import Contract, ModelIdentity
+from ..schemas.json_payload import json_payload
 
 
 PROTOCOL = "security-agent-artifacts/1.0"
@@ -124,7 +125,7 @@ class ModelGateway:
                 raise AgentError("model_response_invalid") from None
             if self.tool_protocol == "json_actions":
                 try:
-                    action = Action.model_validate_json(result.content)
+                    action = Action.model_validate_json(json_payload(result.content or ''))
                     if result.tool_calls:
                         raise ValueError()
                     if action.action == "tools":

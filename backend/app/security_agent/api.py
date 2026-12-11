@@ -290,7 +290,7 @@ def retry_recon_task(operation_id:UUID,task_id:UUID,session=Depends(get_session)
     if task.status!='failed':raise HTTPException(409,'Only a failed task may be retried.')
     from uuid import uuid4
     previous_session=task.session_id
-    recon.task_update(task,status='pending',session_id=uuid4(),error_code=None)
+    recon.task_update(task,status='pending',session_id=uuid4(),error_code=None,validation_errors=())
     recon.update(delivered_fact_indexes=tuple(index for index in recon.state.delivered_fact_indexes if not task.first<=index<task.end))
     recon.save();recon.work.status='pending';recon.work.checkpoint={}
     save(row,evolve(state,status=OperationStatus.running,error_code=None))

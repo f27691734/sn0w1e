@@ -94,10 +94,11 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
                 if "budget_exhausted" in exc.code:
                     outcome, error = "paused", exc.code
                 else:
-                    recon.task_update(task, status="failed", error_code=exc.code)
+                    validation_errors=getattr(exc,'validation_errors',())
+                    recon.task_update(task, status="failed", error_code=exc.code, validation_errors=validation_errors)
                     checkpoint = {}
                     buffer.observe("recon_task_failed", {"task_id": str(task.task_id), "error_code": exc.code,
-                        "other_tasks_continue": True})
+                        "other_tasks_continue": True, "validation_errors":validation_errors})
         elif recon and any(t.status != "complete" for t in recon.state.tasks):
             outcome, error = "paused", "recon_tasks_incomplete"
             buffer.observe("recon_collection_blocked", {"error_code": error})
