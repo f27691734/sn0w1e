@@ -97,10 +97,18 @@ class ModelGateway:
             raise AgentError("model_context_budget_exhausted")
         if isinstance(self.adapter, OpenAIAdapter) and self.adapter.config.max_output_tokens > policy.max_output_tokens:
             raise AgentError("model_output_budget_mismatch")
-        for attempt in range(policy.max_transient_retries + 1):
+        read_timeout = None
+        retries = policy.max_transient_retries
+        if isinstance(self.adapter, OpenAIAdapter):
+            read_timeout = self.adapter.config.read_timeout or self.adapter.config.timeout
+            # Long requests use one transport attempt; worker/lease limits are derived separately.
+            if read_timeout > 60:
+                retries = 0
+        for attempt in range(retries + 1):
             reserve()
             status = None
             diagnostic = {}
+            started = time.monotonic()
             def observer(kind, payload):
                 nonlocal status, diagnostic
                 if kind == "model_response":
@@ -116,9 +124,11 @@ class ModelGateway:
                     observer("model_response", result.model_dump(mode="json"))
                 result = ModelMessage.model_validate(self.sanitized(result.model_dump(mode="json")))
             except LLMError as exc:
-                observe("model_call_failed", {**failure_summary(exc, diagnostic), "attempt": attempt + 1})
+                observe("model_call_failed", {**failure_summary(exc, diagnostic), "attempt": attempt + 1,
+                    "read_timeout_seconds": read_timeout, "automatic_retries": retries,
+                    "elapsed_seconds": round(time.monotonic() - started, 2)})
                 transient = status is None or status in {408, 429, 502, 503, 504}
-                if not transient or attempt == policy.max_transient_retries:
+                if not transient or attempt == retries:
                     raise AgentError("model_request_failed", retryable=transient) from None
                 observe("model_retry", {"attempt": attempt + 1, "status_code": status})
                 time.sleep(0.05 * (attempt + 1))
@@ -158,7 +168,9 @@ def configured_model(mode, policy):
         raise AgentError("model_not_configured")
     protocol = os.getenv("AUDIT_SECURITY_AGENT_TOOL_PROTOCOL", "native")
     config = config.model_copy(update={"max_output_tokens": min(config.max_output_tokens, policy.max_output_tokens)})
-    public = {"settings": config.model_dump(mode="json", exclude={"api_key"}), "protocol": PROTOCOL, "tools": protocol}
+    # Read timeout is transport-only. Excluding it also preserves pre-existing
+    # configuration hashes/checkpoints when this field was not yet present.
+    public = {"settings": config.model_dump(mode="json", exclude={"api_key", "read_timeout"}), "protocol": PROTOCOL, "tools": protocol}
     identity = ModelIdentity(provider="openai", model=config.model, simulation=False, protocol=PROTOCOL,
         configuration_hash=hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest())
     return ModelGateway(identity, OpenAIAdapter(config), protocol)

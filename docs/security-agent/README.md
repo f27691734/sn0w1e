@@ -67,9 +67,13 @@ AUDIT_LLM_BASE_URL=http://<内部服务>/v1
 AUDIT_LLM_MODEL=<模型名称>
 AUDIT_LLM_API_KEY=<自行填写>
 AUDIT_LLM_TIMEOUT=30
+# 可选，响应数据读取等待 1–600 秒；留空沿用 TIMEOUT。
+AUDIT_LLM_READ_TIMEOUT=
 AUDIT_LLM_MAX_OUTPUT_TOKENS=8000
 AUDIT_SECURITY_AGENT_TOOL_PROTOCOL=native
 ```
+
+`AUDIT_LLM_TIMEOUT` 仍为 1–60 秒。响应读取较慢可显式设置 `AUDIT_LLM_READ_TIMEOUT=600`；该参数不改变模型身份，已有主汇总失败任务可保留子任务重试。大于 60 秒时关闭同次模型调用的自动网络重试，Worker 执行时限与租约按读取等待同步扩展，原任务累计预算继续有效。连接、写入和连接池超时继续使用原 TIMEOUT。
 
 不支持原生工具时显式选择 json_actions，不自动猜协议。真实模型未配置时直接报错，不回退 Mock。上下文按序列化 UTF-8 字节保守限制，不声称等于 Token；大项目必须结合模型上下文能力设置预算。默认上传 128000 字节，创建 Operation 可显式配置，最大 256000。输出受 max_tokens 限制；局部失败保留诊断字段，不把失败当成无漏洞。
 

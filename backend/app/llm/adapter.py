@@ -62,7 +62,8 @@ class OpenAIAdapter:
             observer("model_request", {"format": "openai_http", "request": payload})
         try:
             verify = ssl.create_default_context(cafile=config.ca_bundle) if config.ca_bundle else True
-            with httpx.Client(timeout=config.timeout, follow_redirects=False, trust_env=False,
+            timeout = httpx.Timeout(config.timeout, read=config.read_timeout or config.timeout)
+            with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
                               verify=verify, transport=self.transport) as client:
                 with client.stream("POST", config.base_url.rstrip("/") + "/chat/completions",
                                    headers=headers, json=payload) as response:

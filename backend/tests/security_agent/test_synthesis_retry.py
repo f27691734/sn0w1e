@@ -1,6 +1,7 @@
 import copy
 import json
 import httpx
+import pytest
 from sqlalchemy import select
 from app.security_agent.models import WorkItem, Event, Operation
 from app.security_agent.core.operation import read, save
@@ -13,8 +14,9 @@ from test_security_api import client as _client
 client = _client
 
 
+@pytest.mark.parametrize("failure", ["http_503", "read_timeout"])
 def test_failed_main_model_call_resumes_checkpoint_without_rescanning_children(
-    repository, client, monkeypatch
+    repository, client, monkeypatch, failure
 ):
     model, _ = wire_phase1()
     original = model.adapter.transport
@@ -30,6 +32,10 @@ def test_failed_main_model_call_resumes_checkpoint_without_rescanning_children(
             and not initial.get("task")
             and any(m["role"] == "tool" for m in messages)
         ):
+            if failure == "read_timeout":
+                raise httpx.ReadTimeout(
+                    "private model endpoint and credential", request=request
+                )
             return httpx.Response(
                 503,
                 json={
@@ -57,10 +63,13 @@ def test_failed_main_model_call_resumes_checkpoint_without_rescanning_children(
                 Event.operation_id == identifier, Event.kind == "model_call_failed"
             )
         ).all()
-        assert events and all(
-            not e.private and e.payload["http_status"] == 503 for e in events
-        )
+        assert events and all(not e.private for e in events)
+        if failure == "read_timeout":
+            assert all(e.payload["cause"] == "ReadTimeout" for e in events)
+        else:
+            assert all(e.payload["http_status"] == 503 for e in events)
         assert "private source" not in str([e.payload for e in events])
+        assert "private model" not in str([e.payload for e in events])
     prefix = "/api/v1/security-agent/operations/" + identifier
     with repository[0].begin() as session:
         row = session.get(Operation, identifier)
@@ -73,6 +82,10 @@ def test_failed_main_model_call_resumes_checkpoint_without_rescanning_children(
         save(session.get(Operation, identifier), state)
     detail = client.get(prefix).json()["data"]
     assert detail["can_retry_synthesis"]
+    if failure == "read_timeout":
+        model.adapter.config = model.adapter.config.model_copy(
+            update={"read_timeout": 600}
+        )
     monkeypatch.setattr("app.security_agent.api.configured_model", lambda *args: model)
     assert client.post(prefix + "/retry-synthesis").status_code == 202
     assert client.post(prefix + "/retry-synthesis").status_code == 409

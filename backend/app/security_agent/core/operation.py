@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from ..models import Operation, WorkItem
+from ..gateways.transport_limits import lease_seconds
 from ..observability.events import event
 from .errors import AgentError, ExecutionStopped, LeaseLost
 from .skill_loader import SkillLoader
@@ -80,7 +81,7 @@ def claim(session, identifier, clock=utcnow):
     if changed != 1:
         raise AgentError("operation_admission_conflict", retryable=True)
     work.status, work.owner, work.generation = "running", str(uuid4()), work.generation + 1
-    work.lease_until = current + timedelta(seconds=state.request.policy.lease_seconds)
+    work.lease_until = current + timedelta(seconds=lease_seconds(state.request.policy))
     work.started_at = work.started_at or current
     save(row, evolve(state, status=OperationStatus.running))
     session.flush()

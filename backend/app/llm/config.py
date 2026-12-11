@@ -11,6 +11,7 @@ class LLMSettings(BaseModel):
     api_key: SecretStr = SecretStr("")
     model: str = ""
     timeout: int = Field(default=30, ge=1, le=60)
+    read_timeout: int | None = Field(default=None, ge=1, le=600)
     max_output_tokens: int = Field(default=3000, ge=256, le=8000)
     json_mode: bool = False
     ca_bundle: str | None = None
@@ -35,6 +36,7 @@ def settings():
         api_key=os.getenv("AUDIT_LLM_API_KEY", ""),
         model=os.getenv("AUDIT_LLM_MODEL", ""),
         timeout=os.getenv("AUDIT_LLM_TIMEOUT", "30"),
+        read_timeout=os.getenv("AUDIT_LLM_READ_TIMEOUT") or None,
         max_output_tokens=os.getenv("AUDIT_LLM_MAX_OUTPUT_TOKENS", "3000"),
         json_mode=os.getenv("AUDIT_LLM_JSON_MODE", "false").lower() == "true",
         ca_bundle=os.getenv("AUDIT_LLM_CA_BUNDLE") or None,

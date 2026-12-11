@@ -11,14 +11,20 @@ from .core.errors import AgentError
 from .core.state import OperationStatus, evolve
 from .observability.events import event
 from .gateways.model_gateway import configured_model
+from .gateways.transport_limits import turn_time_limits
 from .models import Operation
 
 
 def enqueue(identifier):
-    core_step.apply_async(args=[str(identifier)], queue="security-agent")
+    soft, hard = turn_time_limits()
+    core_step.apply_async(args=[str(identifier)], queue="security-agent",
+        soft_time_limit=soft, time_limit=hard)
 
 
-@celery.task(name="audit.security_agent.step", soft_time_limit=210, time_limit=225, shared=False)
+_soft_limit, _hard_limit = turn_time_limits()
+
+
+@celery.task(name="audit.security_agent.step", soft_time_limit=_soft_limit, time_limit=_hard_limit, shared=False)
 def core_step(identifier):
     import os
     if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
@@ -31,6 +37,14 @@ def core_step(identifier):
         if row is None or row.status not in {"queued", "running"}:
             return
         state = read(row)
+    received = core_step.request.timelimit
+    soft, hard = turn_time_limits()
+    if received and ((received[0] or core_step.time_limit) < hard
+            or (received[1] or core_step.soft_time_limit) < soft):
+        # Old queued messages can carry the pre-upgrade 210/225s limits.
+        # Requeue under current bounds before claiming or spending any budget.
+        enqueue(identifier)
+        return
     with SessionLocal.begin() as session:
         lease = claim(session, identifier)
     if lease is None:

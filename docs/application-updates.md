@@ -1,3 +1,29 @@
+## 测试阶段长读取等待：600 秒
+
+新增可选 `AUDIT_LLM_READ_TIMEOUT`，范围 1–600 秒，留空时沿用 `AUDIT_LLM_TIMEOUT`。测试阶段建议 600 秒。原 TIMEOUT 仍限定 1–60 秒，控制连接、写入和连接池等待；恢复现有任务时保持它的原值。新读取设置不改变模型、协议、输出预算、模型身份哈希或 Checkpoint，因此已有失败任务可保留子任务恢复。
+
+读取等待大于 60 秒时，每次模型调用只发送一次请求，不叠加同次调用的自动网络重试。Worker 时限同步按配置计算：soft = 3 × (读取等待 + 2 × 原 TIMEOUT) + 120 秒，hard = soft + 15 秒；领取工作时有效租约至少 hard + 30 秒。这里为有界的原始调用和最多两次来源修正留出时间，仍保留整体执行上限。短读取模式沿用原 210/225 秒时限和原租约。HTTP 读取超时是相邻网络读取的等待上限，不是请求总耗时保证。
+
+以 READ_TIMEOUT=600、原 TIMEOUT=60 为例，soft=2280、hard=2295、有效租约至少2325秒。原 TIMEOUT=30 时分别为2100、2115、2145秒。不会改写原 Operation 的 policy、累计调用次数或累计执行时间。升级前排队的旧短时限消息会在领取工作前重新投递为新时限，防止旧消息仍在210秒处中断。
+
+在原部署根目录 `.env` 中新增或修改这一项，保留原有 `AUDIT_LLM_TIMEOUT`、模型地址和输出配置：
+
+```dotenv
+AUDIT_LLM_READ_TIMEOUT=600
+```
+
+安装本 Release 的累计 application 包（包含 Compose 透传及 Worker/租约适配），按下面流程安装。安装器重建相关 API/Worker，保留数据和子任务；不需要导入新镜像或执行数据库迁移。安装后核对实际加载值和 Worker 时限，不输出密钥：
+
+```bash
+./manage.sh exec -T agent-worker python -c 'from app.llm.config import settings; from app.security_agent.worker import core_step; s=settings(); print("timeout=", s.timeout, "read_timeout=", s.read_timeout); print("worker_soft=", core_step.soft_time_limit, "worker_hard=", core_step.time_limit)'
+```
+
+强制刷新原任务页，点击“重试主汇总调用（保留子任务）”。仅当原剩余预算允许时可恢复。新失败诊断包含 `read_timeout_seconds`、`elapsed_seconds` 和自动重试次数；长等待下 attempt=1 是有意限制。ReadTimeout 表示客户端等待响应数据超时，不能单独证明模型服务宕机。若600秒仍超时，需要检查内网模型服务的排队、生成时延和代理设置。
+
+长等待会更久占用 Worker 槽位，Worker 异常退出后的租约自动接管等待也相应变长。取消任务会阻止后续结果提交，已经发出的请求可能继续等待到返回或超时。
+
+验证：54 项后端测试通过，Compose 空值/600 秒透传与实际注册的 Celery 时限检查通过。覆盖模型传输、旧模型身份兼容、只改读取等待、HTTPX 超时透传、非法值拒绝、长等待只发一次、旧短等待有界重试、ReadTimeout 后保留主汇总检查点/子任务恢复，以及长租约防重复领取、过期重新接管、旧持有者无法发布、旧队列时限重新投递。没有调用真实内网模型。
+
 ## 主汇总模型调用恢复（11/11 子任务通过后）
 
 信息收集子任务完成不等于阶段完成：主会话还需要汇总 Project Profile、生成五份产物并通过 Manifest 校验，之后才进入威胁面分析。
