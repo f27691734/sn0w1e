@@ -8,6 +8,7 @@ const projectName = ref('')
 const archive = ref<File>()
 const mode = ref<'model'|'simulation'>('model')
 const recordTrace = ref(false)
+const auxiliaryStatic = ref(true)
 const busy = ref(false)
 const error = ref('')
 
@@ -27,6 +28,7 @@ async function submit() {
   body.set('project_name', projectName.value.trim())
   body.set('execution_mode',mode.value)
   body.set('trace_enabled',String(recordTrace.value))
+  body.set('auxiliary_static',String(auxiliaryStatic.value))
   busy.value = true
   try {
     const scan = await post<{id:string}>('/security-agent/uploads', body)
@@ -41,7 +43,7 @@ async function submit() {
 
 <template>
   <header class="page-header">
-    <div><h1>新建扫描</h1><p class="subtitle">上传项目 ZIP，直接启动 AI 信息收集和威胁面分析，无需先运行静态扫描。</p></div>
+    <div><h1>新建扫描</h1><p class="subtitle">上传项目 ZIP，直接启动 AI 信息收集、威胁面分析和代码调查，无需先运行静态扫描。</p></div>
   </header>
   <section class="panel narrow">
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
@@ -55,8 +57,9 @@ async function submit() {
       <el-form-item label="执行模式">
         <el-select v-model="mode"><el-option value="model" label="AI 分析"/><el-option value="simulation" label="明确标记的模拟模式"/></el-select>
       </el-form-item>
+      <el-form-item><el-checkbox v-model="auxiliaryStatic">启用辅助静态规则（不作为 AI 扫描前置）</el-checkbox></el-form-item>
       <el-form-item><el-checkbox v-model="recordTrace">记录模型对话</el-checkbox></el-form-item>
-      <el-alert title="当前执行信息收集 → 威胁面分析；不读取普通函数体，不确认漏洞，Phase 2 完成后停止。" type="info" :closable="false"/>
+      <el-alert title="执行信息收集 → 威胁面分析 → 全量基础审阅与主动代码调查。结果为待人工复核候选，不执行动态验证或自动利用。" type="info" :closable="false"/>
       <el-button native-type="submit" type="primary" :loading="busy" :disabled="busy || !projectName.trim()">
         启动 AI 分析
       </el-button>

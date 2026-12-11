@@ -90,7 +90,8 @@ def response(initial, messages):
                 ensure_ascii=False,
             )
         )
-    for artifact in initial["upstream_artifacts"]:
+    synthesis = any(row.get('role') == 'user' and row.get('content', '').startswith('THREAT_SYNTHESIS_CHECKPOINT\n') for row in messages)
+    for artifact in (() if synthesis else initial["upstream_artifacts"]):
         history = [
             row
             for row in pages("read_upstream_artifact")
@@ -107,7 +108,7 @@ def response(initial, messages):
         action = read_all(name)
         if action:
             return action
-    if not pages("submit_threat_context"):
+    if not synthesis and not pages("submit_threat_context"):
         return call(
             "submit_threat_context",
             attackers=[],

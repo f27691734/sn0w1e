@@ -31,7 +31,7 @@ content = digest.hexdigest()
 dirty = bool(subprocess.check_output(['git','-C',str(root),'status','--porcelain','--untracked-files=all'], text=True).strip())
 revision = base + ('+source.' + content[:12] if dirty else '')
 (application/'revision.txt').write_text(revision+'\n')
-(application/'release.json').write_text(json.dumps({'base_commit':base,'working_tree':dirty,'application_sha256':content,'milestone':'Security Agent Phase 2'},indent=2)+'\n')
+(application/'release.json').write_text(json.dumps({'base_commit':base,'working_tree':dirty,'application_sha256':content,'milestone':'Security Agent Phase 3'},indent=2)+'\n')
 PY
 cp "$repo_dir/scripts/manage-deployment.sh" "$release_dir/manage.sh"
 cp "$repo_dir/scripts/install-application.sh" "$release_dir/install.sh"

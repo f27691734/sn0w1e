@@ -76,8 +76,10 @@ def attach_artifact_tools(registry, workspace):
 
     def write(args, context):
         check(context)
-        if workspace.operation.request.execution_kind in {"information_collection", "threat_surface"} and args.path == "stages/phase-1/file-inventory.md":
+        if workspace.operation.request.execution_kind in {"information_collection", "threat_surface", "full_audit"} and args.path == "stages/phase-1/file-inventory.md":
             raise AgentError("recon_inventory_requires_program_writer")
+        if int(workspace.operation.phase)==3 and args.path in {"stages/phase-3/coverage-ledger.md","stages/phase-3/finding-records.md"}:
+            raise AgentError("audit_ledger_requires_program_writer")
         row = workspace.writer().write(args.path, args.content, args.mode, args.expected_hash)
         return {"status": "complete", "data": describe(row)}
 

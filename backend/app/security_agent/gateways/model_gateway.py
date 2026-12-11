@@ -51,10 +51,13 @@ class CoreMock:
     """Exercise metadata tools and the completion gate; never invent audit output."""
     def complete(self, messages, tools):
         request = json.loads(next(item["content"] for item in messages if item["role"] == "user"))
+        if request.get("phase") == 3:
+            from .audit_mock import response
+            return response(request,messages)
         if request.get("phase") == 2:
             from .threat_mock import response
             return response(request, messages)
-        if request.get("execution_kind") in {"information_collection", "threat_surface"}:
+        if request.get("execution_kind") in {"information_collection", "threat_surface", "full_audit"}:
             from .recon_mock import response
             return response(request, messages)
         if request.get("artifact_contract"):

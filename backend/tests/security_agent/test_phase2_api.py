@@ -15,7 +15,7 @@ def test_upload_runs_phase1_to_phase2_and_both_artifact_manifests_remain_readabl
 ):
     result = client.post(
         "/api/v1/security-agent/uploads",
-        data={"project_name": "Phase 2"},
+        data={"project_name": "Phase 2", "execution_scope":"threat_surface"},
         files={"archive": ("demo.zip", archive(), "application/zip")},
     )
     data = result.json()["data"]

@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from sqlalchemy import select
+from sqlalchemy import select,func
 
 from app.db import get_session
 from app.schemas import Envelope
@@ -72,6 +72,8 @@ def create_operation(request: OperationRequest, session=Depends(get_session), st
 def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, Form(min_length=1, max_length=120)],
         execution_mode: Annotated[Literal["simulation", "model"], Form()] = "simulation",
         trace_enabled: Annotated[bool, Form()] = False,
+        execution_scope: Annotated[Literal["information_collection","threat_surface","full_audit"],Form()] = "full_audit",
+        auxiliary_static: Annotated[bool,Form()] = True,
         session=Depends(get_session), storage=Depends(get_storage)) -> Envelope[dict]:
     if (not archive.filename or not archive.filename.lower().endswith(".zip") or not project_name.strip()
             or any(ord(char) < 32 for char in project_name)):
@@ -81,12 +83,12 @@ def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, 
     stored = None
     try:
         from .core.config import ExecutionPolicy
-        policy = ExecutionPolicy(trace_enabled=trace_enabled)
+        policy = ExecutionPolicy(trace_enabled=trace_enabled,max_output_tokens=8000,max_model_attempts=4096,max_iterations=128,context_bytes=128000,auxiliary_static=auxiliary_static)
         model = configured_model(execution_mode, policy)
         stored = storage.save(archive.file)
         repository = RepositoryGateway(session, storage)
         snapshot = repository.accept_upload(stored, project_name.strip())
-        request = OperationRequest(snapshot_id=snapshot.id, execution_mode=execution_mode, execution_kind="threat_surface", policy=policy)
+        request = OperationRequest(snapshot_id=snapshot.id, execution_mode=execution_mode, execution_kind=execution_scope, task_description="按当前阶段依次完成项目信息收集、威胁面分析及静态代码调查；结果仅作为人工复核候选。", policy=policy)
         row = create(session, repository, model, request)
         session.commit()
     except Exception as exc:
@@ -104,13 +106,13 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     row = require(session, operation_id)
     work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(read(row).phase)))
     response.headers["Cache-Control"] = "no-store"
-    completed = read(row).status in {"phase_1_completed", "phase_2_completed"}
+    completed = read(row).status in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}
     return Envelope(data={"id": row.id, "state": read(row).model_dump(mode="json"),
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
             "artifact_repair_count": work.artifact_state.get("repair_count", 0),
             "artifact_errors": work.artifact_state.get("issues", [])},
-        "stage_completed": completed, "vulnerability_audit_performed": False,
+        "stage_completed": completed, "vulnerability_audit_performed": int(read(row).phase)==3 and not read(row).identity.simulation,
         "recon_tasks": {"total": len(work.recon_state.get("tasks", [])), "complete": len(work.recon_state.get("completed_task_ids", [])),
             "failed": sum(t["status"] == "failed" for t in work.recon_state.get("tasks", []))},
         "threat_tasks": {"total":len(work.threat_state.get("tasks",[])),
@@ -172,9 +174,12 @@ def trace(operation_id: UUID, response: Response, session=Depends(get_session),
 
 @router.get("/operations/{operation_id}/artifacts")
 def artifacts(operation_id: UUID, response: Response, session=Depends(get_session),
-        after: UUID | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> Envelope[dict]:
+        after: UUID | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 50, latest: Annotated[bool,Query()] = False) -> Envelope[dict]:
     require(session, operation_id)
     query = select(ArtifactRecord).where(ArtifactRecord.operation_id == str(operation_id))
+    if latest:
+        newest=select(ArtifactRecord.phase,ArtifactRecord.path,func.max(ArtifactRecord.revision).label('revision')).where(ArtifactRecord.operation_id==str(operation_id)).group_by(ArtifactRecord.phase,ArtifactRecord.path).subquery()
+        query=query.join(newest,(ArtifactRecord.phase==newest.c.phase)&(ArtifactRecord.path==newest.c.path)&(ArtifactRecord.revision==newest.c.revision))
     if after:
         query = query.where(ArtifactRecord.id > str(after))
     rows = session.scalars(query.order_by(ArtifactRecord.id).limit(limit + 1)).all()
@@ -202,7 +207,7 @@ def artifact_content(operation_id: UUID, artifact_id: UUID, response: Response, 
 
 
 @router.get("/operations/{operation_id}/manifest")
-def artifact_manifest(operation_id: UUID, response: Response, phase: Annotated[int|None, Query(ge=1,le=2)]=None, session=Depends(get_session)) -> Envelope[dict]:
+def artifact_manifest(operation_id: UUID, response: Response, phase: Annotated[int|None, Query(ge=1,le=3)]=None, session=Depends(get_session)) -> Envelope[dict]:
     from .artifacts.manifest import StageCompletionGate
     from .artifacts.store import ArtifactStore
     state = read(require(session, operation_id))
@@ -216,7 +221,7 @@ def artifact_manifest(operation_id: UUID, response: Response, phase: Annotated[i
     except AgentError as exc:
         raise HTTPException(409, exc.code) from None
     work=session.get(WorkItem,session.get(ManifestRecord,str(manifest.id)).work_id)
-    completed=work.status in {"phase_1_completed","phase_2_completed"}
+    completed=work.status in {"phase_1_completed","phase_2_completed","phase_3_completed","phase_3_completed_with_gaps"}
     response.headers["Cache-Control"] = "no-store"
     return Envelope(data={"manifest": manifest.model_dump(mode="json"), "stage_completed": completed,
         "validation_scope": "artifact_contract", "product_audit_performed": False})
@@ -228,7 +233,7 @@ def recon_workspace(session,operation_id):
     from .core.skill_loader import SkillLoader
     from .phase1.workspace import ReconWorkspace
     state=read(require(session,operation_id))
-    if state.request.execution_kind not in {'information_collection','threat_surface'}:raise HTTPException(409,'Not a Phase 1 operation.')
+    if state.request.execution_kind not in {'information_collection','threat_surface','full_audit'}:raise HTTPException(409,'Not a Phase 1 operation.')
     work=session.scalar(select(WorkItem).where(WorkItem.operation_id==str(operation_id),WorkItem.phase==1))
     if not work.recon_state:raise HTTPException(409,'Metadata collection has not started.')
     from .gateways.threat_gateway import phase_one_scope
@@ -314,7 +319,10 @@ def threat_workspace(session,operation_id):
     from .core.skill_loader import SkillLoader
     from .phase2.workspace import ThreatWorkspace
     state=read(require(session,operation_id))
-    if int(state.phase)!=2:raise HTTPException(409,'Phase 2 has not started.')
+    if int(state.phase) not in {2,3}:raise HTTPException(409,'Phase 2 has not started.')
+    if int(state.phase)==3:
+        from .gateways.code_gateway import phase_two_scope
+        state,_=phase_two_scope(session,state)
     work=session.scalar(select(WorkItem).where(WorkItem.operation_id==str(operation_id),WorkItem.phase==2))
     if not work or not work.threat_state:raise HTTPException(409,'Threat inputs have not been prepared.')
     return ThreatWorkspace(ArtifactWorkspace(session,ArtifactStore(),state,work,SkillLoader()),SkillLoader())
@@ -375,3 +383,7 @@ def retry_threat_task(operation_id:UUID,task_id:UUID,session=Depends(get_session
     event(session,read(row),'threat_task_retry_requested',{'task_id':str(task_id),'previous_session_id':str(previous),'budgets_reset':False})
     session.commit()
     return Envelope(data={'task_id':str(task_id),'dispatched':dispatch(operation_id)})
+
+
+from .phase3.api import router as phase3_router
+router.include_router(phase3_router)

@@ -17,7 +17,7 @@ class DocumentStore:
         self.artifacts = artifacts
 
     def write(self, operation_id, category, value):
-        if category not in {"phase2-input", "threat-model"}:
+        if category not in {"phase2-input", "threat-model", "audit-input", "audit-bundle", "audit-context", "threat-context"}:
             raise AgentError("document_category_denied")
         raw = json.dumps(
             value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -39,7 +39,7 @@ class DocumentStore:
 
     def read(self, operation_id, category, ref):
         ref = DocumentRef.model_validate(ref)
-        if category not in {"phase2-input", "threat-model"}:
+        if category not in {"phase2-input", "threat-model", "audit-input", "audit-bundle", "audit-context", "threat-context"}:
             raise AgentError("document_category_denied")
         try:
             path = self.artifacts.safe(

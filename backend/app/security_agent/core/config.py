@@ -4,8 +4,9 @@ from ..schemas.common import Contract
 
 
 class ExecutionPolicy(Contract):
-    max_iterations: int = Field(default=48, ge=2, le=64)
-    max_model_attempts: int = Field(default=192, ge=1, le=256)
+    auxiliary_static: bool = True
+    max_iterations: int = Field(default=48, ge=2, le=256)
+    max_model_attempts: int = Field(default=192, ge=1, le=4096)
     max_tool_calls: int = Field(default=256, ge=1, le=256)
     max_repeated_calls: int = Field(default=2, ge=1, le=5)
     context_bytes: int = Field(default=96000, ge=8000, le=256000)
@@ -22,11 +23,11 @@ class ExecutionPolicy(Contract):
 
 class CoreCapabilities(Contract):
     engine: str = "security_agent"
-    batch: str = "threat_surface"
+    batch: str = "vulnerability_identification"
     direct_snapshot_entry: bool = True
     requires_static_scan: bool = False
     stage_completion_available: bool = True
     artifact_engine_available: bool = True
     artifact_contract_execution_available: bool = True
-    executable_product_phases: tuple[int, ...] = (1, 2)
+    executable_product_phases: tuple[int, ...] = (1, 2, 3)
     simulation_available: bool = True

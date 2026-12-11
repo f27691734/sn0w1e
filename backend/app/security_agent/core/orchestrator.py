@@ -48,15 +48,20 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
         task = None
         preparing = False
         threat = None
+        audit = None
         if state.artifact_contract_hash:
             workspace = ArtifactWorkspace(session, store, state, current_work, loader)
-        if int(state.phase) == 1 and state.request.execution_kind in {"information_collection", "threat_surface"}:
+        if int(state.phase) == 1 and state.request.execution_kind in {"information_collection", "threat_surface", "full_audit"}:
             preparing = not current_work.recon_state
             recon = ReconWorkspace(workspace, repository, active)
             recon.prepare()
             task = recon.active_task()
         outcome, error, manifest_id = "pending", None, None
-        if int(state.phase) == 2:
+        if int(state.phase) == 3:
+            from ..phase3.execution import turn
+            checkpoint,outcome,error,manifest_id,audit=turn(state,current_work,workspace,repository,model,loader,
+                lambda:(active(),reserve_model_attempt(factory,lease)),active,buffer)
+        elif int(state.phase) == 2:
             from ..phase2.execution import turn
             checkpoint, outcome, error, manifest_id, threat = turn(state, current_work, workspace, tools, model, loader,
                 lambda: (active(), reserve_model_attempt(factory, lease)), active, buffer)
@@ -140,6 +145,8 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             recon.save()
         if threat:
             threat.save()
+        if audit:
+            audit.save()
         status = current.status
         if outcome == "paused":
             status = OperationStatus.paused
@@ -152,7 +159,7 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             updates["error_code"] = error
         save(row, evolve(current, **updates))
         buffer.observe("checkpoint_saved", {"iteration": result.iterations if "result" in locals() else 0, "tools_used": result.tools_used if "result" in locals() else 0,
-            "stage_completed": outcome in {"phase_1_completed", "phase_2_completed"}, "artifact_state": outcome})
+            "stage_completed": outcome in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}, "artifact_state": outcome})
         buffer.flush(session)
         session.commit()
         store.staged.clear()

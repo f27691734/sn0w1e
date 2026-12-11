@@ -1,5 +1,7 @@
 """One fenced Phase 2 turn. Main synthesis and child investigations never share messages."""
 
+import json
+
 from ..artifacts.contracts import ArtifactContractError
 from ..core.errors import AgentError, LeaseLost, ExecutionStopped
 from ..core.stage_executor import StageExecutor
@@ -95,11 +97,33 @@ def turn(state, work, workspace, tools, model, loader, reserve, active, buffer):
             state, model, tools, loader, reserve, buffer.observe, active, workspace
         )
         if threat.state.context and not threat.state.resumed_main:
-            checkpoint = executor.repair_checkpoint(
+            checkpoint, original = executor.synthesis_checkpoint(
                 checkpoint,
-                "独立接口评估任务已经完成。分页读完get_threat_task_results，然后调用publish_threat_model，再写五份规定Markdown。禁止据此确认漏洞。",
+                "THREAT_SYNTHESIS_CHECKPOINT\n"
+                + json.dumps(
+                    {
+                        "context_version": str(threat.state.context_version),
+                        "interfaces_assessed": len(threat.inputs().interfaces),
+                        "instruction": "原主会话全文已归档。身份、累计预算、已读取产物和证据凭据保留；不宣称旧全文仍在上下文中。共享ThreatContext已冻结，禁止再次提交。重新获取必要画像/组件并分页读完get_threat_task_results；可按需重读授权上游；调用publish_threat_model，再写五份规定Markdown，禁止确认漏洞。",
+                    },
+                    ensure_ascii=False,
+                ),
             )
-            threat.update(resumed_main=True)
+            archive = threat.documents.write(
+                state.operation_id, "threat-context", original
+            )
+            threat.update(
+                resumed_main=True,
+                context_archives=(*threat.state.context_archives, archive),
+            )
+            buffer.observe(
+                "threat_main_context_compacted",
+                {
+                    "archive_id": str(archive.id),
+                    "same_session": True,
+                    "budgets_reset": False,
+                },
+            )
         result, checkpoint = executor.step(checkpoint)
         if result.submission:
             try:

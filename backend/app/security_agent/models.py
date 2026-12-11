@@ -31,6 +31,7 @@ class WorkItem(Base):
     artifact_state: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     recon_state: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     threat_state: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    audit_state: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     generation: Mapped[int] = mapped_column(default=0)
     recoveries: Mapped[int] = mapped_column(default=0)
     active_seconds: Mapped[float] = mapped_column(default=0.0)

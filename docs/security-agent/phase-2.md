@@ -19,14 +19,14 @@ flowchart TD
     Resume --> Model[程序检查关联与接口全覆盖，发布不可变 JSON 模型]
     Model --> Files[LLM 真实工具写入五份中文 Markdown]
     Files --> Gate[YAML 契约 + Evidence + 完整上游读取校验]
-    Gate --> Done[phase_2_completed，停止]
+    Gate --> Done[phase_2_completed / 显式两阶段范围停止]
     Gate --> Repair[同主会话最多三次修复，合格文件只读]
     Repair --> Files
 ```
 
 `core/orchestrator.execute()` 统一负责租约、取消隔离和事务；`phase2/execution.turn()` 负责当前阶段的主会话与子任务切换；`StageExecutor` 为每个会话创建独立 LangGraph 循环。阶段之间不复制模型对话。主会话与接口子任务各有检查点，任务提交必须通过 `SurfaceBatchResult` 校验。
 
-新上传默认 `execution_kind=threat_surface`，在 Phase 1 提交成功后进入 Phase 2。切换使用独立事务；Worker sweep 可恢复切换间隙中断。已有显式 `information_collection` 请求仍停止在 Phase 1，可使用下述接口继续。不重新运行旧信息收集，不依赖静态候选，不调用 V1/V2。
+新上传当前默认 `execution_kind=full_audit`，在 Phase 1 提交成功后进入 Phase 2，并在合格后继续 Phase 3。显式 `threat_surface` 仍在第二阶段结束。切换使用独立事务；Worker sweep 可恢复切换间隙中断。已有显式 `information_collection` 请求仍停止在 Phase 1，可使用下述接口继续。不重新运行旧信息收集，不依赖静态候选，不调用 V1/V2。
 
 ## 输入、研判与证据
 
@@ -92,4 +92,4 @@ backend/.venv/bin/python scripts/test-security-agent-model.py \
   --archive /path/to/project.zip --report /tmp/phase2-model-smoke.json
 ```
 
-仅使用临时数据库，不连接部署数据库。成功状态应为 `phase_2_completed`；回执与产物权限为 0600。模型对话需要在任务创建时显式开启。协议可改为 `json_actions`。内网模型的实际攻击者/边界/控制/场景研判质量必须人工评估，模拟测试不能替代该验收。本批不进行生产部署，完成后停止等待批准，不进入 Phase 3。
+仅使用临时数据库，不连接部署数据库。成功状态应为 `phase_2_completed`；回执与产物权限为 0600。模型对话需要在任务创建时显式开启。协议可改为 `json_actions`。内网模型的实际攻击者/边界/控制/场景研判质量必须人工评估，模拟测试不能替代该验收。Phase 2 的独立模型验收不进入 Phase 3；完整三阶段及 A–E 验收见 phase-3.md。没有执行生产部署。

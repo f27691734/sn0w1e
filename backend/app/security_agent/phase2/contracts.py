@@ -194,6 +194,7 @@ class ThreatState(Contract):
     result_task_ids: tuple[UUID, ...] = ()
     result_indexes: tuple[int, ...] = ()
     resumed_main: bool = False
+    context_archives: tuple[DocumentRef, ...] = ()
     model_ref: DocumentRef | None = None
     phase_completed: bool = False
 

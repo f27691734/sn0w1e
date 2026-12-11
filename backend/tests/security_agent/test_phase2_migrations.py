@@ -121,7 +121,7 @@ def test_upgrade_preserves_phase1_data_and_runs_phase2_and_protects_downgrade(
                 connection.exec_driver_sql(
                     "SELECT version_num FROM alembic_version"
                 ).scalar_one()
-                == "0016"
+                == "0017"
             )
         with factory() as session:
             assert session.scalar(

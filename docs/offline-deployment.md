@@ -1,6 +1,6 @@
 # 完整离线包的构建与部署
 
-当前源码只实现新 Security Agent 的 Phase 1，不包含旧 V1/V2 或动态验证。[内网服务器全新部署、旧环境整理和模型配置教程](clean-deployment.md)。
+当前源码实现新 Security Agent 的 Phase 1→2→3，输出供人工复核的安全候选，不包含旧 V1/V2、最终报告收口或动态验证。[内网服务器全新部署、旧环境整理和模型配置教程](clean-deployment.md)。
 
 ## 联网 Linux 打包机
 

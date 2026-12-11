@@ -61,7 +61,7 @@ def sweep():
     if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         return
     with SessionLocal() as session:
-        rows = session.scalars(select(Operation).where(or_(Operation.status.in_(["queued", "running"]),and_(Operation.status=="phase_1_completed",Operation.state["request"]["execution_kind"].as_string()=="threat_surface"))).limit(100)).all()
+        rows = session.scalars(select(Operation).where(or_(Operation.status.in_(["queued", "running"]),and_(Operation.status=="phase_1_completed",Operation.state["request"]["execution_kind"].as_string().in_(["threat_surface","full_audit"])),and_(Operation.status=="phase_2_completed",Operation.state["request"]["execution_kind"].as_string()=="full_audit"))).limit(100)).all()
     for row in rows:
-        if row.status != "phase_1_completed" or read(row).request.execution_kind == "threat_surface":
+        if row.status != "phase_1_completed" or read(row).request.execution_kind in {"threat_surface","full_audit"}:
             enqueue(row.id)

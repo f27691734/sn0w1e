@@ -1,9 +1,8 @@
 from dataclasses import dataclass
-import json
 import time
 from typing import Callable
 
-from pydantic import BaseModel
+from pydantic import BaseModel,ValidationError
 
 from ..core.errors import AgentError
 from ..schemas.common import Phase, ResultStatus, ToolResult
@@ -45,8 +44,8 @@ class ToolRegistry:
             "output_schema": item.output_schema.model_json_schema()} for item in self._tools.values() if Phase(phase) in item.phases]
 
     def execute(self, operation, phase, call_id, name, arguments):
-        def rejected(code, status=ResultStatus.denied):
-            return ToolResult(tool_id=name, call_id=call_id, status=status, error_code=code)
+        def rejected(code, status=ResultStatus.denied, limitations=()):
+            return ToolResult(tool_id=name, call_id=call_id, status=status, error_code=code,limitations=limitations)
         spec = self._tools.get(name)
         if spec is None or Phase(phase) not in spec.phases:
             return rejected("tool_not_authorized")
@@ -54,6 +53,9 @@ class ToolRegistry:
             if len(arguments.encode()) > 16000:
                 raise ValueError()
             value = spec.input_schema.model_validate_json(arguments)
+        except ValidationError as exc:
+            issues=tuple('.'.join(map(str,error['loc']))+': '+error['type'] for error in exc.errors(include_input=False,include_url=False)[:8])
+            return rejected("tool_input_invalid",limitations=issues)
         except Exception:
             return rejected("tool_input_invalid")
         context = ToolContext(str(operation), Phase(phase), time.monotonic() + spec.timeout_seconds)

@@ -28,6 +28,7 @@ def begin_phase_two(session, identifier, store, loader=None):
     if state.status != "phase_1_completed" or state.request.execution_kind not in {
         "information_collection",
         "threat_surface",
+        "full_audit",
     }:
         raise AgentError("phase2_requires_completed_phase1")
     inputs = ThreatGateway(session, store, state, loader).collect()
@@ -78,6 +79,10 @@ def advance_pipeline(factory, identifier, store, loader=None):
         if (
             row
             and row.status == "phase_1_completed"
-            and read(row).request.execution_kind == "threat_surface"
+            and read(row).request.execution_kind in {"threat_surface", "full_audit"}
         ):
             begin_phase_two(session, identifier, store, loader)
+
+        if row and row.status=="phase_2_completed" and read(row).request.execution_kind=="full_audit":
+            from ..phase3.transition import begin_phase_three
+            begin_phase_three(session,identifier,store,loader)
