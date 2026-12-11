@@ -54,6 +54,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cp scripts/reset-offline-test.sh "$RUNNER_TEMP/reset-sn0w1e-test.sh"
+          cp docs/phase3-offline-deployment.md "$RUNNER_TEMP/DEPLOY-PHASE3.md"
           release_tag="security-agent-phase3-amd64-${GITHUB_SHA:0:12}"
           gh release create "$release_tag" \
             --target "$GITHUB_SHA" \
@@ -62,5 +64,5 @@ jobs:
             --notes-file docs/phase3-offline-deployment.md \
             "$RUNNER_TEMP/ai-security-audit-phase3-linux-amd64.tar.gz" \
             "$RUNNER_TEMP/ai-security-audit-phase3-linux-amd64.tar.gz.sha256" \
-            "scripts/reset-offline-test.sh#reset-sn0w1e-test.sh" \
-            "docs/phase3-offline-deployment.md#DEPLOY-PHASE3.md"
+            "$RUNNER_TEMP/reset-sn0w1e-test.sh" \
+            "$RUNNER_TEMP/DEPLOY-PHASE3.md"
