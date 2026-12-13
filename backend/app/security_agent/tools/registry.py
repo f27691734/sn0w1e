@@ -51,7 +51,9 @@ class ToolRegistry:
             return rejected("tool_not_authorized")
         try:
             if len(arguments.encode()) > 16000:
-                raise ValueError()
+                return rejected("tool_input_invalid", limitations=(
+                    "工具参数超过 16000 UTF-8 字节，请精简重复描述，保留必需字段与来源。",
+                ))
             value = spec.input_schema.model_validate_json(arguments)
         except ValidationError as exc:
             issues=tuple('.'.join(map(str,error['loc']))+': '+error['type'] for error in exc.errors(include_input=False,include_url=False)[:8])
@@ -68,6 +70,6 @@ class ToolRegistry:
                 spec.output_schema.model_validate(result.data)
             return self.prepare_result(result)
         except AgentError as exc:
-            return rejected(exc.code, ResultStatus.failed)
+            return rejected(exc.code, ResultStatus.failed, exc.tool_guidance)
         except Exception:
             return rejected("tool_execution_failed", ResultStatus.failed)

@@ -108,6 +108,7 @@ onBeforeUnmount(() => { disposed = true })
         </template>
         <template v-else-if="row.kind === 'model_response'">
           <h3>大模型返回的响应</h3>
+          <p v-if="row.payload.transport==='sse_assembled'">流式响应已合并，仅展示对外正文、工具调用和用量。</p>
           <p v-if="row.payload.status_code != null">HTTP 状态：{{ row.payload.status_code }}</p>
           <el-alert v-if="row.payload.body_complete === false" title="响应体未完整接收，不能视为完整模型结果。" type="warning" :closable="false" />
           <p v-if="!choices(row).length">未解析出常规消息，请展开原始记录检查响应体或错误信息。</p>

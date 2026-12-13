@@ -113,11 +113,19 @@ class ReconWorkspace:
         if profile.project_id!=self.operation.project_id:raise AgentError('recon_profile_scope_invalid')
         expected={row['component_id'] for row in self.cache()['components']}
         if {str(row.component_id) for row in profile.components}!=expected:raise AgentError('recon_component_coverage_incomplete')
-        for component in profile.components:
+        for index, component in enumerate(profile.components):
             self.check_assessments((component.responsibility,))
             if component.responsibility.basis=='observed':raise AgentError('recon_component_responsibility_requires_inference')
             declared={fact['data']['package'] for fact in self.cache()['facts'] if fact['kind']=='dependency' and fact['data'].get('component_id')==str(component.component_id)}
-            if not set(component.declared_dependencies)<=declared:raise AgentError('recon_component_dependency_unverified')
+            invalid = [
+                i for i, value in enumerate(component.declared_dependencies) if value not in declared
+            ]
+            if invalid:
+                raise AgentError("recon_component_dependency_unverified", tool_guidance=(
+                    f"components[{index}].declared_dependencies 未核实的下标 {invalid[:10]}。",
+                    f"请分页读取 read_dependency_manifest，按 component_id={component.component_id} "
+                    "逐字核对 package。其他组件、导入名和推断依赖不可代替该组件声明。",
+                ))
             if component.responsibility.basis=='inferred':
                 relevant=[]
                 for ref in component.responsibility.source_reference_ids:

@@ -50,6 +50,7 @@ def failure_summary(exc, summary):
     result = dict(summary)
     cause = exc.__context__
     known = {
+        "StreamError",
         "ReadTimeout",
         "ConnectTimeout",
         "WriteTimeout",

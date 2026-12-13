@@ -1,3 +1,7 @@
+## Phase 3 主汇总恢复与流式进度
+
+[查看故障对照、升级步骤和可选流式设置](security-agent/runtime-recovery.md)。离线包内请打开 `SECURITY-AGENT/runtime-recovery.md`。下文保留之前各批次的变更说明。
+
 ## 测试阶段长读取等待：600 秒
 
 新增可选 `AUDIT_LLM_READ_TIMEOUT`，范围 1–600 秒，留空时沿用 `AUDIT_LLM_TIMEOUT`。测试阶段建议 600 秒。原 TIMEOUT 仍限定 1–60 秒，控制连接、写入和连接池等待；恢复现有任务时保持它的原值。新读取设置不改变模型、协议、输出预算、模型身份哈希或 Checkpoint，因此已有失败任务可保留子任务恢复。

@@ -6,7 +6,7 @@ from ..artifacts.store import ArtifactStore
 from ..artifacts.workspace import ArtifactWorkspace
 from ..gateways.repository_gateway import RepositoryGateway
 from ..models import Operation, WorkItem
-from ..observability.events import EventBuffer
+from ..observability.events import EventBuffer, event
 from ..tools.artifact_tools import attach_artifact_tools
 from ..tools.repository_tools import core_tools
 from .errors import AgentError, ExecutionStopped, LeaseLost
@@ -37,6 +37,21 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             if row.status == "cancelled":
                 raise LeaseLost()
 
+    def live_progress(payload):
+        # Separate, fenced transaction so another API process can see progress
+        # before a slow model finishes. Never expose text or tool arguments.
+        active()
+        with factory.begin() as updating:
+            row, _ = fence(updating, lease)
+            if row.status != "running":
+                raise ExecutionStopped()
+            event(updating, buffer.state, "model_stream_progress", {
+                key: payload[key] for key in (
+                    "chunks", "content_chars", "tool_calls", "elapsed_ms", "first_chunk_ms"
+                ) if type(payload.get(key)) is int
+            })
+
+    buffer.live = live_progress
     session = factory()
     try:
         repository = RepositoryGateway(session, storage)
@@ -166,7 +181,8 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
         if error:
             updates["error_code"] = error
         save(row, evolve(current, **updates))
-        buffer.observe("checkpoint_saved", {"iteration": result.iterations if "result" in locals() else 0, "tools_used": result.tools_used if "result" in locals() else 0,
+        buffer.observe("checkpoint_saved", {**buffer.turn,
+            "has_model_turn": bool(buffer.turn),
             "stage_completed": outcome in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}, "artifact_state": outcome})
         buffer.flush(session)
         session.commit()

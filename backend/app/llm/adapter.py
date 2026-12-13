@@ -1,6 +1,9 @@
 from typing import Any, Protocol
 import json
 import ssl
+import time
+
+from .stream import assemble
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
@@ -42,7 +45,8 @@ class LLMAdapter(Protocol):
 
 
 class OpenAIAdapter:
-    def __init__(self, config: LLMSettings, transport=None):
+    def __init__(self, config: LLMSettings, transport=None, *, stream=False):
+        self.stream = stream
         self.config, self.transport = config, transport
 
     def complete(self, messages, tools, *, observer=None):
@@ -52,7 +56,7 @@ class OpenAIAdapter:
             headers["Authorization"] = "Bearer " + config.api_key.get_secret_value()
         payload: dict[str, Any] = {
             "model": config.model, "messages": messages, "temperature": 0,
-            "max_tokens": config.max_output_tokens, "stream": False,
+            "max_tokens": config.max_output_tokens, "stream": self.stream,
         }
         if tools:
             payload.update(tools=tools, tool_choice="auto")
@@ -60,6 +64,7 @@ class OpenAIAdapter:
             payload["response_format"] = {"type": "json_object"}
         if observer:
             observer("model_request", {"format": "openai_http", "request": payload})
+        started = time.monotonic()
         try:
             verify = ssl.create_default_context(cafile=config.ca_bundle) if config.ca_bundle else True
             timeout = httpx.Timeout(config.timeout, read=config.read_timeout or config.timeout)
@@ -71,17 +76,23 @@ class OpenAIAdapter:
                         raise LLMError(f"模型接口返回 HTTP {response.status_code}，请检查部署配置。")
                     body = bytearray()
                     complete = False
+                    sse = (response.status_code == 200 and self.stream and
+                           response.headers.get("content-type", "").split(";")[0].strip().lower() == "text/event-stream")
                     try:
-                        for chunk in response.iter_bytes():
-                            remaining = MAX_RESPONSE_BYTES - len(body)
-                            body.extend(chunk[:remaining])
-                            if len(chunk) > remaining:
-                                raise LLMError("模型响应超过大小限制。")
+                        if sse:
+                            body.extend(assemble(response.iter_bytes(), MAX_RESPONSE_BYTES, observer, started))
+                        else:
+                            for chunk in response.iter_bytes():
+                                remaining = MAX_RESPONSE_BYTES - len(body)
+                                body.extend(chunk[:remaining])
+                                if len(chunk) > remaining:
+                                    raise LLMError("模型响应超过大小限制。")
                         complete = True
                     finally:
                         if observer:
                             observer("model_response", {"format": "openai_http", "status_code": response.status_code,
-                                "body": bytes(body).decode("utf-8", errors="replace"), "body_complete": complete})
+                                "body": bytes(body).decode("utf-8", errors="replace"), "body_complete": complete,
+                                "transport": "sse_assembled" if sse else "json"})
                     if response.status_code != 200:
                         raise LLMError(f"模型接口返回 HTTP {response.status_code}，请检查部署配置。")
             result = json.loads(body)

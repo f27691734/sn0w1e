@@ -1,6 +1,7 @@
 """Fresh, scoped model/tool graph with typed task and artifact submissions."""
 
 import hashlib
+import time
 import json
 from typing import TypedDict
 from pydantic import ValidationError
@@ -10,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from ..schemas.common import StageSubmission
 from ..schemas.json_payload import json_payload
 from .checkpoint import SessionCheckpointer
-from .context_manager import bounded_result
+from .context_manager import bounded_result, reduce_history, wire_size
 from .errors import AgentError
 from .state import SessionState
 
@@ -200,9 +201,15 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         state = SessionState.model_validate(channels["session"])
         if state.iterations >= self.policy.max_iterations:
             raise AgentError("iteration_budget_exhausted")
+        messages = list(state.messages)
+        definitions = self.tools.definitions(state.phase)
+        measure = getattr(self.model, "measure", wire_size)
+        # Also applies when resuming an oversized checkpoint from older releases.
+        reduce_history(messages, measure(messages, definitions), self.policy.context_bytes, self.observe)
+        started = time.monotonic()
         response = self.model.complete(
-            list(state.messages),
-            self.tools.definitions(state.phase),
+            messages,
+            definitions,
             self.policy,
             self.reserve,
             self.observe,
@@ -211,12 +218,13 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             {
                 **state.model_dump(),
                 "iterations": state.iterations + 1,
-                "messages": (*state.messages, response.wire()),
+                "messages": (*messages, response.wire()),
             }
         )
         self.observe(
             "model_turn_returned",
-            {"iteration": state.iterations, "tool_requests": len(response.tool_calls)},
+            {"iteration": state.iterations, "tool_requests": len(response.tool_calls),
+             "elapsed_ms": round((time.monotonic() - started) * 1000)},
         )
         return {
             "session": state.model_dump(mode="json"),
@@ -253,11 +261,13 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             if repetitions[signature] > self.policy.max_repeated_calls:
                 raise AgentError("repeated_tool_budget_exhausted")
             self.observe("tool_requested", {"tool_id": name, "call_id": call["id"]})
+            started = time.monotonic()
             result = self.tools.execute(
                 state.operation_id, state.phase, call["id"], name, arguments
             )
             wire, delivered = bounded_result(
-                result, messages, self.tools.definitions(state.phase), self.policy
+                result, messages, self.tools.definitions(state.phase), self.policy,
+                measure=getattr(self.model, "measure", wire_size), observe=self.observe,
             )
             self.tools.on_disclosed(delivered)
             messages.append(wire)
@@ -268,7 +278,11 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     "tool_id": name,
                     "call_id": call["id"],
                     "status": delivered.status.value,
-                    "error_code": delivered.error_code,
+                    "execution_status": result.status.value,
+                    "delivery_status": delivered.status.value,
+                    "error_code": result.error_code,
+                    "delivery_limit": delivered.data.get("delivery_limit") if delivered is not result else None,
+                    "elapsed_ms": round((time.monotonic() - started) * 1000),
                 },
             )
             self.observe("tool_result", delivered.model_dump(mode="json"))
@@ -469,4 +483,6 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             config,
             durability="sync",
         )
-        return SessionState.model_validate(result["session"]), saver.export()
+        session = SessionState.model_validate(result["session"])
+        self.observe("turn_completed", {"iteration": session.iterations, "tools_used": session.tools_used})
+        return session, saver.export()

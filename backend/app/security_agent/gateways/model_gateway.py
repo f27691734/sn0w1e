@@ -11,6 +11,7 @@ from app.llm.adapter import FunctionCall, LLMError, ModelMessage, OpenAIAdapter,
 from app.llm.config import settings
 
 from ..core.errors import AgentError
+from ..core.context_manager import encoded_size, wire_size
 from ..schemas.common import Contract, ModelIdentity
 from ..schemas.json_payload import json_payload
 from .model_diagnostics import response_summary, failure_summary
@@ -86,15 +87,32 @@ class ModelGateway:
     def sanitized(self, value):
         return clean(value, self.credential)
 
-    def complete(self, messages, definitions, policy, reserve, observe):
+    def envelope(self, messages, definitions):
         wire_messages = list(messages)
         wire_tools = definitions
         if self.tool_protocol == "json_actions":
             wire_messages = [{"role": "system", "content": ACTION_POLICY + "\n已授权工具：" + json.dumps(definitions, ensure_ascii=False)}, *wire_messages]
             wire_tools = []
-        encoded = json.dumps({"messages": wire_messages, "tools": wire_tools}, ensure_ascii=False).encode()
-        if len(encoded) > policy.context_bytes:
+        return wire_messages, wire_tools
+
+    def measure(self, messages, definitions):
+        return wire_size(*self.envelope(messages, definitions))
+
+    def complete(self, messages, definitions, policy, reserve, observe):
+        wire_messages, wire_tools = self.envelope(messages, definitions)
+        total = wire_size(wire_messages, wire_tools)
+        history = encoded_size(messages)
+        tools = encoded_size(definitions)
+        report = {
+            "protocol": self.tool_protocol, "message_bytes": history,
+            "definition_bytes": tools, "envelope_bytes": total - history - tools,
+            "total_bytes": total, "budget_bytes": policy.context_bytes,
+            "remaining_bytes": policy.context_bytes - total,
+        }
+        if total > policy.context_bytes:
+            observe("model_call_failed", {**report, "cause": "context_limit", "sent": False})
             raise AgentError("model_context_budget_exhausted")
+        observe("context_measured", report)
         if isinstance(self.adapter, OpenAIAdapter) and self.adapter.config.max_output_tokens > policy.max_output_tokens:
             raise AgentError("model_output_budget_mismatch")
         read_timeout = None
@@ -114,6 +132,10 @@ class ModelGateway:
                 if kind == "model_response":
                     status = payload.get("status_code")
                     diagnostic = response_summary(payload)
+                    if isinstance(self.adapter, OpenAIAdapter) and self.adapter.stream:
+                        observe("model_stream_finished", {"transport": payload.get("transport"),
+                            "body_complete": payload.get("body_complete"),
+                            "elapsed_ms": round((time.monotonic() - started) * 1000)})
                 observe(kind, self.sanitized(payload))
             try:
                 if isinstance(self.adapter, OpenAIAdapter):
@@ -173,4 +195,4 @@ def configured_model(mode, policy):
     public = {"settings": config.model_dump(mode="json", exclude={"api_key", "read_timeout"}), "protocol": PROTOCOL, "tools": protocol}
     identity = ModelIdentity(provider="openai", model=config.model, simulation=False, protocol=PROTOCOL,
         configuration_hash=hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest())
-    return ModelGateway(identity, OpenAIAdapter(config), protocol)
+    return ModelGateway(identity, OpenAIAdapter(config, stream=os.getenv("AUDIT_LLM_STREAM", "false").lower() == "true"), protocol)

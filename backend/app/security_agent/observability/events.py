@@ -9,9 +9,17 @@ PRIVATE = {"model_request", "model_response", "tool_result"}
 class EventBuffer:
     def __init__(self, state, model):
         self.state, self.model, self.entries = state, model, []
+        self.live = None
+        self.turn = {}
         self.size, self.truncated = state.trace_bytes, state.trace_truncated
 
     def observe(self, kind, payload):
+        if kind == "model_stream_progress" and self.live:
+            self.live(payload)
+            return
+        if kind == "turn_completed":
+            self.turn = payload
+            return
         private = kind in PRIVATE
         if private and not self.state.request.policy.trace_enabled:
             return

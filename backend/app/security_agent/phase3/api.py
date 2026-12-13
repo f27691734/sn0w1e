@@ -80,6 +80,8 @@ def detail(
             "assets": len(coverage),
             "code_files": sum(r["in_scope"] and r["supported"] for r in coverage),
             "files_reviewed": sum(r["status"] == "reviewed" for r in coverage),
+            "unknown_checks": sum(r["unknown_checks"] for r in coverage),
+            "unresolved_paths": sum(len(t.result.unresolved_paths) for t in tasks if t.result),
             "files_failed": sum(r["status"] == "failed" for r in coverage),
             "reviewed_bytes": sum(r["reviewed_bytes"] for r in coverage),
             "code_bytes": sum(
@@ -153,6 +155,7 @@ def tasks(
     response: Response,
     cursor: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    failed_only: bool = False,
     session=Depends(get_session),
     storage=Depends(get_storage),
 ) -> Envelope[dict]:
@@ -173,7 +176,7 @@ def tasks(
                         "candidates",
                     },
                 )
-                for t in audit.state.tasks
+                for t in audit.state.tasks if not failed_only or t.status == "failed"
             ],
             cursor,
             limit,

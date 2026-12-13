@@ -1,5 +1,7 @@
 # Security Agent（独立重写）
 
+[运行诊断、检查点恢复、离线升级及可选流式配置](runtime-recovery.md)
+
 唯一 AI 核心为 `backend/app/security_agent`，不依赖 V1/V2 的工作流、State、Prompt 或候选调查逻辑。正式基线是 [Full Rewrite Specification V1.0](full-rewrite-specification.md)。
 
 本批完成前三阶段的工程实现：

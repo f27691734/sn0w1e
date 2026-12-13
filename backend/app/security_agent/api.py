@@ -101,31 +101,54 @@ def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, 
         "dispatched": dispatch(row.id), "requires_static_scan": False})
 
 
+def _last_model_failure(session, work):
+    if work is None:
+        return None
+    return session.scalar(select(Event.payload).where(
+        Event.operation_id == work.operation_id, Event.session_id == work.session_id,
+        Event.kind == "model_call_failed", Event.private.is_(False),
+    ).order_by(Event.id.desc()).limit(1))
+
+
 @router.get("/operations/{operation_id}")
 def detail(operation_id: UUID, response: Response, session=Depends(get_session)) -> Envelope[dict]:
     row = require(session, operation_id)
-    work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(read(row).phase)))
+    state = read(row)
+    work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(state.phase)))
     response.headers["Cache-Control"] = "no-store"
-    completed = read(row).status in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}
+    completed = state.status in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}
     from .phase1.synthesis_retry import available
-    failure = session.scalar(select(Event).where(
-        Event.operation_id == row.id, Event.session_id == work.session_id,
-        Event.kind == "model_call_failed",
+    failure = _last_model_failure(session, work)
+    budget = session.scalar(select(Event).where(
+        Event.operation_id == row.id, Event.phase == int(state.phase),
+        Event.kind.in_(("context_measured", "model_call_failed")),
+        Event.private.is_(False),
     ).order_by(Event.id.desc()).limit(1))
-    return Envelope(data={"id": row.id, "state": read(row).model_dump(mode="json"),
-        "can_retry_synthesis": available(read(row), work), "model_failure": failure.payload if failure else None,
+    latest = session.scalar(select(Event).where(
+        Event.operation_id == row.id, Event.phase == int(state.phase), Event.private.is_(False),
+    ).order_by(Event.id.desc()).limit(1))
+    activity = None
+    if latest:
+        activity = {"kind": latest.kind, "created_at": latest.created_at}
+        if latest.kind == "model_stream_progress":
+            activity.update(latest.payload)
+    return Envelope(data={"id": row.id, "state": state.model_dump(mode="json"),
+        "activity": activity,
+        "profile_saved": bool(work.recon_state.get("profile")) if int(state.phase) == 1 else None,
+        "context_usage": budget.payload if budget and "total_bytes" in budget.payload else None,
+        "can_retry_synthesis": available(state, work, failure), "model_failure": failure,
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
             "artifact_repair_count": work.artifact_state.get("repair_count", 0),
             "artifact_errors": work.artifact_state.get("issues", [])},
-        "stage_completed": completed, "vulnerability_audit_performed": int(read(row).phase)==3 and not read(row).identity.simulation,
+        "stage_completed": completed, "vulnerability_audit_performed": completed and int(state.phase)==3 and not state.identity.simulation,
         "recon_tasks": {"total": len(work.recon_state.get("tasks", [])), "complete": len(work.recon_state.get("completed_task_ids", [])),
             "failed": sum(t["status"] == "failed" for t in work.recon_state.get("tasks", []))},
         "threat_tasks": {"total":len(work.threat_state.get("tasks",[])),
             "complete":sum(t["status"]=="complete" for t in work.threat_state.get("tasks",[])),
             "failed":sum(t["status"]=="failed" for t in work.threat_state.get("tasks",[]))},
-        "artifact_engine_available": read(row).artifact_contract_hash is not None,
-        "artifact_contract_validated": read(row).artifact_manifest_id is not None})
+        "artifact_engine_available": state.artifact_contract_hash is not None,
+        "artifact_contract_validated": state.artifact_manifest_id is not None})
 
 
 class Control(Contract):
@@ -158,10 +181,10 @@ def retry_synthesis(operation_id: UUID, session=Depends(get_session)) -> Envelop
         raise HTTPException(404, "Operation not found.")
     state = read(row)
     work = session.scalar(select(WorkItem).where(
-        WorkItem.operation_id == row.id, WorkItem.phase == 1,
+        WorkItem.operation_id == row.id, WorkItem.phase == int(state.phase),
     ).with_for_update())
-    if not available(state, work):
-        raise HTTPException(409, "Only failed model calls after completed reconnaissance tasks can resume, within original budgets.")
+    if not available(state, work, _last_model_failure(session, work)):
+        raise HTTPException(409, "Only eligible main-session failures after completed tasks can resume within the original budgets.")
     try:
         model = configured_model(state.request.execution_mode, state.request.policy)
     except AgentError as exc:
@@ -171,7 +194,7 @@ def retry_synthesis(operation_id: UUID, session=Depends(get_session)) -> Envelop
     work.status, work.owner, work.lease_until = "pending", None, None
     work.generation += 1
     save(row, evolve(state, status=OperationStatus.running, error_code=None))
-    event(session, read(row), "recon_synthesis_retry_requested", {
+    event(session, read(row), "recon_synthesis_retry_requested" if int(state.phase) == 1 else "synthesis_retry_requested", {
         "checkpoint_preserved": True, "completed_tasks_preserved": True, "budgets_reset": False,
     })
     session.commit()
@@ -186,22 +209,30 @@ def recover(operation_id: UUID, session=Depends(get_session)) -> Envelope[dict]:
     return Envelope(data={"dispatched": dispatch(row.id)})
 
 
-def event_page(operation_id, response, session, after, limit, private):
+def event_page(operation_id, response, session, after, limit, private, *, latest=False, before=None):
     state = read(require(session, operation_id))
     if private and not state.request.policy.trace_enabled:
         raise HTTPException(409, "Model conversation recording was not enabled for this operation.")
-    rows = session.scalars(select(Event).where(Event.operation_id == str(operation_id), Event.private == private,
-        Event.id > after).order_by(Event.id).limit(limit + 1)).all()
+    query = select(Event).where(
+        Event.operation_id == str(operation_id), Event.private == private, Event.id > after
+    )
+    if before is not None:
+        if not latest or after:
+            raise HTTPException(422, "Use before with latest=true and no after cursor.")
+        query = query.where(Event.id < before)
+    rows = session.scalars(query.order_by(Event.id.desc() if latest else Event.id).limit(limit + 1)).all()
     response.headers["Cache-Control"] = "no-store"
     return Envelope(data={"entries": [{"id": row.id, "phase": row.phase, "session_id": row.session_id,
         "kind": row.kind, "simulation": row.simulation, "payload": row.payload, "created_at": row.created_at} for row in rows[:limit]],
-        "next_after": rows[limit - 1].id if len(rows) > limit else None, "trace_truncated": state.trace_truncated})
+        "next_after": rows[limit - 1].id if not latest and len(rows) > limit else None,
+        "next_before": rows[limit - 1].id if latest and len(rows) > limit else None, "trace_truncated": state.trace_truncated})
 
 
 @router.get("/operations/{operation_id}/events")
 def events(operation_id: UUID, response: Response, session=Depends(get_session),
-        after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50):
-    return event_page(operation_id, response, session, after, limit, False)
+        after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        latest: bool = False, before: Annotated[int | None, Query(gt=0)] = None):
+    return event_page(operation_id, response, session, after, limit, False, latest=latest, before=before)
 
 
 @router.get("/operations/{operation_id}/trace")
@@ -383,12 +414,13 @@ def threat_surface(operation_id:UUID,response:Response,session=Depends(get_sessi
 
 @router.get('/operations/{operation_id}/phase-2/tasks')
 def threat_tasks(operation_id:UUID,response:Response,session=Depends(get_session),
-        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=50)]=20) -> Envelope[dict]:
+        cursor:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=50)]=20, failed_only: bool = False) -> Envelope[dict]:
     try:threat=threat_workspace(session,operation_id)
     except AgentError as exc:raise HTTPException(409,exc.code) from None
     response.headers['Cache-Control']='no-store'
-    return Envelope(data={'items':[task.model_dump(mode='json') for task in threat.state.tasks[cursor:cursor+limit]],
-        'total':len(threat.state.tasks),'next_cursor':cursor+limit if cursor+limit<len(threat.state.tasks) else None})
+    tasks = [task for task in threat.state.tasks if not failed_only or task.status == "failed"]
+    return Envelope(data={"items": [task.model_dump(mode="json") for task in tasks[cursor:cursor+limit]],
+        "total":len(tasks), "next_cursor":cursor+limit if cursor+limit<len(tasks) else None})
 
 
 @router.get('/operations/{operation_id}/phase-2/evidence/{evidence_id}')
