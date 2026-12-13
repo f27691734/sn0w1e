@@ -174,3 +174,14 @@ def test_recovery_rotates_batches_and_skips_active_leases(repository,monkeypatch
     assert len(dispatched)==100
     worker.sweep()
     assert set(dispatched)==set(ids)-{ids[1]}
+
+
+def test_cost_requires_matching_model_and_complete_billing_details(monkeypatch):
+    from app.agent_console import estimate
+    usage=dict(metered=2,prompt_tokens=1000,completion_tokens=100,cached_tokens=500,cache_reports=2)
+    monkeypatch.setenv("AUDIT_MODEL_RATE",json.dumps(dict(
+        model="test",currency="CNY",input_per_million=5,output_per_million=10,cached_per_million=1)))
+    assert estimate("test",usage)=={"amount":"0.00400000","currency":"CNY"}
+    assert "unavailable" in estimate("other",usage)
+    assert "unavailable" in estimate("test",dict(usage,cache_reports=1))
+    assert not estimate("test",{})

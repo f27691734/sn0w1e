@@ -1,11 +1,14 @@
 """Read models for operators. Only authenticated humans can append a decision."""
 from collections import Counter, defaultdict
 from typing import Annotated, Literal
+from decimal import Decimal
+import os
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session, load_only
 
 from .access import Actor, allowed_operations
 from .db import get_session
@@ -23,7 +26,7 @@ def no_cache(response: Response):
 
 
 router = APIRouter(prefix="/api/v1/security-agent", dependencies=[Depends(enabled), Depends(no_cache)])
-Db = Annotated[object, Depends(get_session)]
+Db = Annotated[Session, Depends(get_session)]
 
 
 @router.get("/statistics")
@@ -35,6 +38,37 @@ def statistics(actor: Actor, session: Db) -> Envelope[dict]:
     for status, simulated, count in rows:
         counts["simulation" if simulated else "model"][status] = count
     return Envelope(data=counts)
+
+
+class Rate(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    model: str = Field(min_length=1, max_length=200)
+    currency: str = Field(pattern="^[A-Z]{3}$")
+    input_per_million: Decimal = Field(ge=0, le=1000000, decimal_places=8)
+    output_per_million: Decimal = Field(ge=0, le=1000000, decimal_places=8)
+    cached_per_million: Decimal | None = Field(default=None, ge=0, le=1000000, decimal_places=8)
+
+
+def estimate(model, counts):
+    raw = os.getenv("AUDIT_MODEL_RATE", "").strip()
+    if not raw or not counts.get("metered"):
+        return None
+    try:
+        rate = Rate.model_validate_json(raw)
+    except ValueError:
+        return {"unavailable": "费率配置无效"}
+    if rate.model != model:
+        return {"unavailable": "当前费率不适用于此模型"}
+    cached = 0
+    cost = Decimal(0)
+    if rate.cached_per_million is not None:
+        if counts.get("cache_reports") != counts["metered"]:
+            return {"unavailable": "缺少缓存用量"}
+        cached = counts["cached_tokens"]
+        cost = cached * rate.cached_per_million
+    cost += (counts["prompt_tokens"] - cached) * rate.input_per_million
+    cost += counts["completion_tokens"] * rate.output_per_million
+    return {"amount": format(cost / 1000000, ".8f"), "currency":rate.currency}
 
 
 def metrics(session, identifier):
@@ -57,7 +91,7 @@ def metrics(session, identifier):
                 delta["metered"] = 1
                 delta["prompt_tokens"] = usage["prompt_tokens"]
                 delta["completion_tokens"] = usage["completion_tokens"]
-            if "cached_tokens" in usage:
+            if "cached_tokens" in usage and delta["metered"]:
                 delta["cache_reports"] = 1
                 delta["cached_tokens"] = usage["cached_tokens"]
         elif row.kind == "model_attempt_reserved":
@@ -87,7 +121,9 @@ def operation_metrics(operation_id: UUID, session: Db) -> Envelope[dict]:
     state = read(row)
     versions = session.execute(select(ManifestRecord.phase, ManifestRecord.content_hash)
         .where(ManifestRecord.operation_id == row.id).order_by(ManifestRecord.phase))
-    return Envelope(data={**metrics(session, row.id),
+    measured = metrics(session, row.id)
+    return Envelope(data={**measured,
+        "estimate": None if state.identity.simulation else estimate(state.identity.model, measured["totals"]),
         "snapshot_sha256": state.snapshot_sha256, "simulation": state.identity.simulation,
         "model_attempts": state.model_attempts, "max_model_attempts": state.request.policy.max_model_attempts,
         "versions": [{"phase": p, "hash": h} for p,h in versions]})
@@ -172,7 +208,8 @@ def report(operation_id: UUID, actor: Actor, session: Db, storage=Depends(get_st
     if row.status == "phase_3_completed_with_gaps":
         data["warnings"].append("任务存在覆盖缺口。")
     work = None
-    for work in session.scalars(select(WorkItem).where(WorkItem.operation_id == row.id).order_by(WorkItem.phase)):
+    for work in session.scalars(select(WorkItem).options(load_only(WorkItem.phase, WorkItem.status, WorkItem.recon_state,
+            WorkItem.threat_state, WorkItem.audit_state)).where(WorkItem.operation_id == row.id).order_by(WorkItem.phase)):
         payload = (work.recon_state, work.threat_state, work.audit_state)[work.phase-1]
         tasks = payload.get("tasks", [])
         data["tasks"].append({"phase": work.phase, "total": len(tasks),

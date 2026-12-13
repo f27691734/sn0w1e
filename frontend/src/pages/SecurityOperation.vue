@@ -16,7 +16,7 @@ interface ContextUsage {
   total_bytes:number; budget_bytes:number; remaining_bytes:number
 }
 interface Activity { kind:string; created_at:string; elapsed_ms?:number; chunks?:number; content_chars?:number; tool_calls?:number }
-const detail = ref<{activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
+const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
 const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const revision = ref(0)
 const tasksRevision = ref(0)
@@ -74,7 +74,7 @@ async function load() {
     error.value = ''
     const [files, summary] = await Promise.allSettled([
       get<{entries:typeof artifacts.value}>(prefix+'/artifacts',{latest:true,limit:100}),
-      data.state.phase === 3 ? get<AuditSummary>(prefix+'/phase-3') : Promise.resolve(undefined),
+      data.state.phase === 3 && data.coverage_ready!==false ? get<AuditSummary>(prefix+'/phase-3') : Promise.resolve(undefined),
     ])
     if (!active()) return
     const warnings: string[] = []
@@ -187,6 +187,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     </div>
     <p v-if="detail.state.phase===1">信息收集任务 {{ detail.recon_tasks.complete }}/{{ detail.recon_tasks.total }} · 失败 {{ detail.recon_tasks.failed }}</p>
     <p v-if="detail.state.phase===1 && detail.recon_tasks.total>0 && detail.recon_tasks.complete===detail.recon_tasks.total && detail.state.status!=='phase_1_completed'">子任务已全部通过。阶段完成还需保存项目画像并校验五份产物。</p>
+    <p v-if="[1,2,3].includes(detail.state.phase)">本阶段已生成 {{ artifacts.filter(f=>f.path.startsWith('stages/phase-'+detail?.state.phase+'/')).length }}/5 份文档，已校验 {{ artifacts.filter(f=>f.path.startsWith('stages/phase-'+detail?.state.phase+'/') && f.status==='validated').length }} 份</p>
     <p v-if="detail.state.phase===1">项目画像 {{ detail.profile_saved ? '已保存' : '尚未保存' }}</p>
     <details v-if="detail.context_usage" :open="detail.state.error_code==='model_context_budget_exhausted'">
       <summary>最近一次请求预算 · {{ detail.context_usage.total_bytes.toLocaleString() }} / {{ detail.context_usage.budget_bytes.toLocaleString() }} B</summary>
@@ -195,6 +196,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     </details>
     <details v-if="detail.model_failure"><summary>最近模型调用诊断（不含响应正文）</summary><pre>{{ JSON.stringify(detail.model_failure,null,2) }}</pre></details>
     <p v-if="detail.state.phase===2">接口评估任务 {{ detail.threat_tasks.complete }}/{{ detail.threat_tasks.total }} · 失败 {{ detail.threat_tasks.failed }}</p>
+    <p v-if="detail.state.phase===3 && detail.coverage_ready===false && detail.state.status==='running'">正在准备代码审阅台账，完成后自动加载。</p>
     <div v-if="detail.state.phase===3 && audit">
       <p>基础审阅 {{ audit.summary.files_reviewed }}/{{ audit.summary.code_files }} 个代码文件 · 失败文件 {{ audit.summary.files_failed }} · 实际字节 {{ audit.summary.reviewed_bytes }}/{{ audit.summary.code_bytes }}</p>
       <el-progress :percentage="audit.summary.code_bytes ? Math.floor(audit.summary.reviewed_bytes/audit.summary.code_bytes*100) : 0" />
@@ -209,7 +211,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <el-button v-if="writable && detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>
       <a href="#report">审核与报告</a>
       <a href="#artifacts">阶段产物</a>
-      <el-button v-if="detail.state.phase===3" @click="showTasks(3)">查看调查任务</el-button>
+      <el-button v-if="detail.state.phase===3 && detail.coverage_ready!==false" @click="showTasks(3)">查看调查任务</el-button>
       <el-button v-if="writable && detail.state.error_code==='audit_tasks_incomplete'" @click="finalizeGaps">保留失败并生成缺口产物</el-button>
       <el-button v-if="writable && detail.state.status==='phase_1_completed'" @click="startPhase2">继续威胁面分析</el-button>
       <el-button v-if="detail.state.phase===2" @click="showTasks(2)">查看接口任务</el-button>

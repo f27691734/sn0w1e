@@ -23,12 +23,15 @@ class Account(BaseModel):
     review: bool = False
 
 
+_accounts = TypeAdapter(list[Account])
+
+
 def principal(request: Request) -> Account | None:
     config = os.getenv("AUDIT_ACCESS_POLICY", "").strip()
     if not config:
         return None
     try:
-        accounts = TypeAdapter(list[Account]).validate_json(config)
+        accounts = _accounts.validate_json(config)
         if (not accounts or len({a.name for a in accounts}) != len(accounts)
                 or len({a.sha256 for a in accounts}) != len(accounts)):
             raise ValueError

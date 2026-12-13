@@ -152,6 +152,7 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
             activity.update(latest.payload)
     return Envelope(data={"id": row.id, "state": state.model_dump(mode="json"),
         "activity": activity,
+        "coverage_ready": bool(work.audit_state.get("input_ref")) if int(state.phase)==3 else False,
         "profile_saved": bool(work.recon_state.get("profile")) if int(state.phase) == 1 else None,
         "context_usage": budget.payload if budget and "total_bytes" in budget.payload else None,
         "can_retry_synthesis": available(state, work, failure), "model_failure": failure,
