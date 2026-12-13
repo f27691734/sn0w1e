@@ -8,7 +8,10 @@ interface TraceEvent {
   id: number; phase: number; session_id: string; kind: string
   created_at: string; simulation: boolean; payload: Record<string, unknown>
 }
-interface TracePage { entries: TraceEvent[]; next_after: number | null; trace_truncated: boolean }
+interface TracePage { entries: TraceEvent[]; next_after: number | null; next_before:number|null; trace_truncated: boolean }
+const latest=ref(true)
+const search=ref('')
+function reset(){cursors.value=[0];expanded.value=new Set();void load(0,0)}
 const entries = ref<TraceEvent[]>([])
 const expanded = ref(new Set<number>())
 const cursors = ref([0])
@@ -60,11 +63,11 @@ async function load(cursor: number, target: number) {
   if (loading.value) return
   loading.value = true; error.value = ''
   try {
-    const data = await get<TracePage>('/security-agent/operations/' + props.operationId + '/trace', { after: cursor, limit: 20 })
+    const data = await get<TracePage>('/security-agent/operations/' + props.operationId + '/trace', { latest: latest.value, before: latest.value && cursor ? cursor : undefined, after:latest.value ? 0 : cursor,limit:20 })
     if (disposed) return
     if (target !== page.value) expanded.value = new Set()
     if (target === cursors.value.length) cursors.value.push(cursor)
-    entries.value = data.entries; next.value = data.next_after; truncated.value = data.trace_truncated; page.value = target
+    entries.value = data.entries; next.value = latest.value ? data.next_before : data.next_after; truncated.value = data.trace_truncated; page.value = target
   } catch (cause) { if (!disposed) error.value = errorMessage(cause) }
   finally { if (!disposed) loading.value = false }
 }
@@ -75,19 +78,21 @@ onBeforeUnmount(() => { disposed = true })
 <template>
   <section class="panel trace-viewer" aria-label="模型对话查看器">
     <div class="trace-heading">
-      <div><h2>模型对话</h2><p class="subtitle">按记录时间排列；请求中的历史 assistant 消息属于发送上下文，不是本次模型响应。</p></div>
+      <div><h2>模型对话</h2><p class="subtitle">请求中的历史 assistant 消息属于发送上下文。请查看单独的响应记录。</p></div>
       <el-button @click="emit('close')">关闭对话面板</el-button>
     </div>
     <div class="actions">
+      <el-checkbox v-model="latest" :disabled="loading" @change="reset">最新在前</el-checkbox>
+      <el-input v-model="search" clearable style="max-width:260px" placeholder="在当前页搜内容、工具或会话 ID"/>
       <el-button :disabled="loading" @click="load(cursors[page], page)">刷新当前页</el-button>
       <el-button :disabled="!expanded.size" @click="expanded = new Set()">收起全部记录</el-button>
       <span aria-live="polite">第 {{ page + 1 }} 页 · 当前 {{ entries.length }} 条</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-alert v-if="truncated" title="对话记录已达到保存容量上限，后续记录可能缺失；不代表模型没有继续调用。" type="warning" :closable="false" />
+    <el-alert v-if="truncated" title="记录曾达到存储上限。新版优先保留最近记录，超限单条记录和部分历史可能缺失。" type="warning" :closable="false" />
     <p v-if="loading" role="status">正在读取对话记录…</p>
     <p v-if="!loading && !entries.length && !error">当前没有已保存的对话记录。</p>
-    <details v-for="row in entries" :key="row.id" class="trace-card" :class="row.kind" :open="expanded.has(row.id)" @toggle="toggle($event, row.id)">
+    <details v-for="row in entries.filter(e=>!search || JSON.stringify(e).toLowerCase().includes(search.toLowerCase()))" :key="row.id" class="trace-card" :class="row.kind" :open="expanded.has(row.id)" @toggle="toggle($event, row.id)">
       <summary>
         <strong>{{ labels[row.kind] || '其他记录 · ' + row.kind }}</strong>
         <span>#{{ row.id }} · 阶段 {{ row.phase }} · {{ row.simulation ? '模拟' : '真实模型' }}</span>

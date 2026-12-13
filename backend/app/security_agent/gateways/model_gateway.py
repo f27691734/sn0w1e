@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import random
 import time
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from ..core.errors import AgentError
 from ..core.context_manager import encoded_size, wire_size
 from ..schemas.common import Contract, ModelIdentity
 from ..schemas.json_payload import json_payload
-from .model_diagnostics import response_summary, failure_summary
+from .model_diagnostics import response_summary, failure_summary, trace_response, usage_summary
 
 
 PROTOCOL = "security-agent-artifacts/1.0"
@@ -132,6 +133,15 @@ class ModelGateway:
                 if kind == "model_response":
                     status = payload.get("status_code")
                     diagnostic = response_summary(payload)
+                    if isinstance(self.adapter, OpenAIAdapter):
+                        observe("model_transport", {
+                            "usage": usage_summary(payload), "http_status": status,
+                            "elapsed_ms": round((time.monotonic() - started) * 1000),
+                            "transport": payload.get("transport", "json"),
+                            "complete": bool(payload.get("body_complete")),
+                            "finish_reason": diagnostic.get("finish_reason"),
+                        })
+                        payload = trace_response(payload)
                     if isinstance(self.adapter, OpenAIAdapter) and self.adapter.stream:
                         observe("model_stream_finished", {"transport": payload.get("transport"),
                             "body_complete": payload.get("body_complete"),
@@ -149,11 +159,18 @@ class ModelGateway:
                 observe("model_call_failed", {**failure_summary(exc, diagnostic), "attempt": attempt + 1,
                     "read_timeout_seconds": read_timeout, "automatic_retries": retries,
                     "elapsed_seconds": round(time.monotonic() - started, 2)})
-                transient = status is None or status in {408, 429, 502, 503, 504}
+                transient = status in {408, 429, 500, 502, 503, 504} or (
+                    (status is None or status == 200) and
+                    failure_summary(exc, diagnostic)["cause"] in {
+                        "ReadTimeout", "ConnectTimeout", "WriteTimeout", "PoolTimeout",
+                        "ConnectError", "ReadError", "RemoteProtocolError",
+                    })
                 if not transient or attempt == retries:
                     raise AgentError("model_request_failed", retryable=transient) from None
-                observe("model_retry", {"attempt": attempt + 1, "status_code": status})
-                time.sleep(0.05 * (attempt + 1))
+                delay = min(4.0, 0.25 * 2**attempt + random.uniform(0, 0.25))
+                observe("model_retry", {"attempt": attempt + 1, "status_code": status,
+                                         "delay_ms": round(delay * 1000)})
+                time.sleep(delay)
                 continue
             except AgentError:
                 raise

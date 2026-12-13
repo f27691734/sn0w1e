@@ -18,6 +18,8 @@ const warning = ref('')
 const busy = ref(false)
 const all = ref(false)
 const names: Record<string, string> = {
+  trace_rotated: '更新对话留存', human_decision: '人工审核', operation_owner:'项目归属',
+  model_transport: '响应计量', tool_repeated: '工具参数重复', model_retry: '模型请求重试',
   model_stream_progress: '收到模型分片', model_stream_finished: '模型传输结束',
   execution_failed: '执行失败', context_compacted: '已压缩历史上下文',
   model_call_failed: '模型调用受阻', model_attempt_reserved: '开始模型调用',
@@ -30,7 +32,7 @@ const names: Record<string, string> = {
 }
 const visible = computed(() => all.value ? rows.value : rows.value.filter(row => {
   if (row.kind === 'tool_returned') return !['complete','paginated'].includes(String(row.payload.status))
-  return !['tool_requested','model_turn_returned','model_attempt_reserved','context_measured','checkpoint_saved'].includes(row.kind)
+  return !['model_transport','tool_requested','model_turn_returned','model_attempt_reserved','context_measured','checkpoint_saved'].includes(row.kind)
 }))
 let request = 0
 let pending = false

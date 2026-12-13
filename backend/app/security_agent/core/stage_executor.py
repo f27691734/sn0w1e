@@ -168,7 +168,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             ]
         if self.output_schema:
             payload["submission_schema"] = self.output_schema.model_json_schema()
-            if int(op.phase) == 3:
+            if self.task_context:
                 owned = {"operation_id", "session_id", "task_id", "phase", "simulation"}
                 payload["submission_schema"]["properties"] = {
                     key: value
@@ -258,6 +258,9 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                 canonical = arguments
             signature = hashlib.sha256((name + ":" + canonical).encode()).hexdigest()
             repetitions[signature] = repetitions.get(signature, 0) + 1
+            if repetitions[signature] > 1:
+                self.observe("tool_repeated", {"tool_id": name, "count": repetitions[signature],
+                    "limit": self.policy.max_repeated_calls})
             if repetitions[signature] > self.policy.max_repeated_calls:
                 raise AgentError("repeated_tool_budget_exhausted")
             self.observe("tool_requested", {"tool_id": name, "call_id": call["id"]})
@@ -303,17 +306,17 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         if self.output_schema:
             try:
                 raw = json_payload(channels["model_output"].get("content") or "")
-                if int(state.phase) == 3:
+                if self.task_context:
                     value = json.loads(raw)
                     owned = {
                         "operation_id": str(state.operation_id),
                         "session_id": str(state.session_id),
                         "task_id": self.task_context["task_id"],
-                        "phase": 3,
+                        "phase": int(state.phase),
                         "simulation": self.operation.identity.simulation,
                     }
                     if not isinstance(value, dict) or any(
-                        key in value and value[key] != expected
+                        key in value and (type(value[key]) is not type(expected) or value[key] != expected)
                         for key, expected in owned.items()
                     ):
                         raise ValueError("Audit result scope mismatch")

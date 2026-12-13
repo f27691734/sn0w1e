@@ -1,3 +1,7 @@
+## 任务工作台与访问控制
+
+[安装、权限、审核与排障](security-agent/operations-console.md)。离线包见 `SECURITY-AGENT/operations-console.md`。本版本累计包含以下较早更新。
+
 ## Phase 3 主汇总恢复与流式进度
 
 [查看故障对照、升级步骤和可选流式设置](security-agent/runtime-recovery.md)。离线包内请打开 `SECURITY-AGENT/runtime-recovery.md`。下文保留之前各批次的变更说明。

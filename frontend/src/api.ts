@@ -129,3 +129,37 @@ export const parseLabels: Record<string, string> = {
 }
 
 export const scannerLabels = { static: '静态扫描', mock: 'Mock 演示' }
+
+export interface Access {
+  enabled:boolean
+  name:string|null
+  role:'local'|'admin'|'reader'|'operator'
+  trace:boolean
+  review:boolean
+}
+let credential = ''
+export let access: Access
+export async function identify(token:string) {
+  credential = token
+  try { access = await get<Access>('/access') }
+  catch (error) { credential = ''; throw error }
+}
+client.interceptors.request.use(config => {
+  if (credential) {
+    if (!config.url?.startsWith('/') || config.url.startsWith('//')) throw new Error('Invalid API path')
+    config.headers.Authorization='Bearer '+credential
+  }
+  return config
+})
+export async function reportFile(path:string) {
+  if (!path.startsWith('/api/v1/reports/')) throw new Error('Invalid report path')
+  return (await client.get<Blob>(path.slice(7), {responseType:'blob'})).data
+}
+export async function downloadReport(path:string) {
+  const url = URL.createObjectURL(await reportFile(path))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'report.' + path.split('/').pop()
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}

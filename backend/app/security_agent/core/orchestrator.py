@@ -112,6 +112,8 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
                         checkpoint = {}
                         buffer.observe("recon_task_completed", {"task_id": str(task.task_id),
                             "completed": len(recon.state.completed_task_ids), "total": len(recon.state.tasks)})
+            except (LeaseLost, ExecutionStopped):
+                raise
             except AgentError as exc:
                 if "budget_exhausted" in exc.code:
                     outcome, error = "paused", exc.code
@@ -175,6 +177,7 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             status = OperationStatus.paused
         elif current.status != OperationStatus.paused and outcome != "pending":
             status = OperationStatus(outcome)
+        buffer.rotate(session)
         updates = {"status": status, "trace_bytes": buffer.size, "trace_truncated": buffer.truncated}
         if manifest_id:
             updates["artifact_manifest_id"] = manifest_id
@@ -207,6 +210,7 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
                     data["blocked"] = True
                     data["issues"] = [*data.get("issues", []), {"path": "stages/phase-"+str(int(state.phase)), "code": code}]
                     work.artifact_state = data
+                buffer.rotate(updating)
                 save(row, evolve(read(row), status=OperationStatus.paused if repairing else OperationStatus.failed,
                     error_code="artifact_contract_failed" if repairing else code,
                     trace_bytes=buffer.size, trace_truncated=buffer.truncated))

@@ -14,6 +14,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .access import Actor, authorize
+from .agent_console import router as agent_console_router
 from .context.api import router as context_router
 from .security_agent.api import router as security_agent_router
 from .reports.api import router as reports_router
@@ -84,10 +86,11 @@ class RequestGuardMiddleware:
         await self.app(scope, bounded_receive, send)
 
 
-app = FastAPI(title="AI Security Audit Platform", version="0.6.1", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(dependencies=[Depends(authorize)], title="AI Security Audit Platform", version="0.6.1", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(RequestGuardMiddleware)
 app.include_router(context_router)
 app.include_router(security_agent_router)
+app.include_router(agent_console_router)
 app.include_router(reports_router)
 
 
@@ -105,6 +108,13 @@ def validation_error(request: Request, exc: RequestValidationError):
 def internal_error(request: Request, exc: Exception):
     logger.exception("Unexpected API error on %s", request.url.path)
     return error_response(500, "Internal server error.")
+
+
+@app.get(f"{API}/access")
+def access(actor: Actor) -> Envelope[dict]:
+    return Envelope(data={"enabled": actor is not None, "name": actor.name if actor else None,
+        "role": actor.role if actor else "local", "trace": actor.trace if actor else True,
+        "review": bool(actor and actor.review)})
 
 
 @app.get(f"{API}/health")

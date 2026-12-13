@@ -21,6 +21,16 @@ configure_compose "$release_dir/compose.application.yaml"
 "${compose[@]}" config --quiet
 backend_container=$("${compose[@]}" ps -aq backend)
 [[ -n "$backend_container" ]] || { echo 'Start the current runtime first.' >&2; exit 1; }
+# On shared hosts a matching project name alone does not establish ownership.
+for service in backend frontend agent-worker scanner-worker; do
+  container=$("${compose[@]}" ps -aq "$service")
+  [[ -z "$container" ]] && continue
+  owner=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$container")
+  [[ -n "$owner" && "$(realpath -m "$owner")" == "$(realpath "$site_dir")" ]] || {
+    echo "Refusing to update $service from a different deployment directory." >&2
+    exit 1
+  }
+done
 bootstrap_image=$(docker inspect --format '{{.Image}}' "$backend_container")
 backend_image=$("${compose[@]}" config --format json | docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges:true -i "$bootstrap_image" python -c '
 import json,sys
@@ -55,9 +65,20 @@ for name in ('backend/app/main.py','backend/app/security_agent/worker.py','backe
 for retired in ('agent','agent_v2','verification'):
     if (Path('/stage/application/backend/app')/retired).exists():raise SystemExit('Retired code in package')
 PY
+# Do not interrupt an admitted model turn. A race after this check is covered
+# by the worker shutdown grace (max configured hard limit is 2295 seconds).
+"${compose[@]}" exec -T backend python - <<'CHECK'
+from sqlalchemy import text
+from app.db import SessionLocal
+with SessionLocal() as session:
+    if session.scalar(text("SELECT to_regclass('security_agent_work_items') IS NOT NULL")):
+        active = session.scalar(text("SELECT count(*) FROM security_agent_work_items WHERE status='running' AND lease_until > CURRENT_TIMESTAMP"))
+        if active:
+            raise SystemExit(f"{active} active Agent turn(s). Pause the operations and wait for their checkpoints before retrying. No services stopped.")
+CHECK
 backup_dir="$site_dir/.application-backups/$(date -u +%Y%m%dT%H%M%S)-$$"
 mkdir -p "$backup_dir"
-"${compose[@]}" stop -t 100 frontend scanner-worker agent-worker backend
+"${compose[@]}" stop -t 2400 frontend scanner-worker agent-worker backend
 [[ ! -e "$site_dir/application" ]] || mv "$site_dir/application" "$backup_dir/application"
 [[ ! -f "$site_dir/compose.application.yaml" ]] || cp "$site_dir/compose.application.yaml" "$backup_dir/compose.application.yaml"
 if [[ -f "$runtime_config" && "$runtime_config" != "$site_dir/compose.runtime.yaml" ]]; then cp "$runtime_config" "$site_dir/compose.runtime.yaml"; fi

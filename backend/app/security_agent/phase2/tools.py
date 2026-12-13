@@ -1,5 +1,6 @@
 """Phase 2 whitelist: frozen declarations, shared hypotheses and artifact tools only."""
 
+import json
 from uuid import UUID
 from typing import Literal
 from pydantic import Field
@@ -57,7 +58,13 @@ def attach_threat_tools(registry, threat, task=None):
         context.check_deadline()
         end = min(len(rows), args.cursor + args.limit)
         selected = rows[args.cursor : end]
-        ids = set(refs or ()) | evidence_ids(selected)
+        budget = threat.operation.request.policy.tool_result_bytes
+        while True:
+            ids = set(refs or ()) | evidence_ids(selected)
+            if len(selected) <= 1 or len(json.dumps(selected,ensure_ascii=False).encode()) + 42*len(ids) + 500 <= budget:
+                break
+            end -= 1
+            selected = selected[:-1]
         for identifier in ids:
             threat.evidence.get(identifier)
         return {

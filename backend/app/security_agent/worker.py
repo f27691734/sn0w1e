@@ -1,5 +1,7 @@
 """Own Celery entry. Never routes work through a legacy Agent worker."""
-from sqlalchemy import select, or_, and_
+import logging
+
+from sqlalchemy import select, or_, and_, exists, update
 
 from app.db import SessionLocal
 from app.storage import get_storage
@@ -12,7 +14,10 @@ from .core.state import OperationStatus, evolve
 from .observability.events import event
 from .gateways.model_gateway import configured_model
 from .gateways.transport_limits import turn_time_limits
-from .models import Operation
+from .models import Operation, WorkItem
+from .core.operation import utcnow
+
+logger = logging.getLogger(__name__)
 
 
 def enqueue(identifier):
@@ -65,6 +70,9 @@ def core_step(identifier):
     advance_pipeline(SessionLocal, identifier, ArtifactStore())
     with SessionLocal() as session:
         result = read(session.get(Operation, str(identifier)))
+    if result.status in {"failed", "paused"}:
+        logger.warning("Operation %s phase=%s status=%s error=%s",
+                       identifier, int(result.phase), result.status, result.error_code)
     if result.status == "running":
         enqueue(identifier)
 
@@ -74,8 +82,30 @@ def sweep():
     import os
     if os.getenv("AUDIT_SECURITY_AGENT_ENABLED", "true").lower() != "true":
         return
-    with SessionLocal() as session:
-        rows = session.scalars(select(Operation).where(or_(Operation.status.in_(["queued", "running"]),and_(Operation.status=="phase_1_completed",Operation.state["request"]["execution_kind"].as_string().in_(["threat_surface","full_audit"])),and_(Operation.status=="phase_2_completed",Operation.state["request"]["execution_kind"].as_string()=="full_audit"))).limit(100)).all()
-    for row in rows:
-        if row.status != "phase_1_completed" or read(row).request.execution_kind in {"threat_surface","full_audit"}:
-            enqueue(row.id)
+    kind = Operation.state["request"]["execution_kind"].as_string()
+    ready = exists().where(
+        WorkItem.operation_id == Operation.id,
+        or_(WorkItem.status == "pending", and_(
+            WorkItem.status == "running", WorkItem.lease_until <= utcnow())),
+    )
+    eligible = or_(
+        and_(Operation.status.in_(["queued", "running"]), ready),
+        and_(Operation.status == "phase_1_completed", kind.in_(["threat_surface", "full_audit"])),
+        and_(Operation.status == "phase_2_completed", kind == "full_audit"),
+    )
+    # Never let active leases or the same first 100 rows starve later work.
+    with SessionLocal.begin() as session:
+        identifiers = session.scalars(select(Operation.id).where(eligible)
+            .order_by(Operation.updated_at, Operation.id).limit(100)
+            .with_for_update(skip_locked=True)).all()
+        if identifiers:
+            # Rotate this batch behind other pending work, even after a dispatch
+            # failure. No lease or attempt is spent until an actual claim.
+            session.execute(update(Operation).where(Operation.id.in_(identifiers))
+                            .values(updated_at=utcnow()))
+    for identifier in identifiers:
+        try:
+            enqueue(identifier)
+        except Exception:
+            logger.warning("Dispatch unavailable for operation %s", identifier)
+            break  # broker down, beat retries in 30 seconds

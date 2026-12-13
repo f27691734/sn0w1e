@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import select,func
 
+from app.access import Actor, allowed_operations
 from app.db import get_session
 from app.schemas import Envelope
 from app.storage import MAX_UPLOAD_BYTES, UploadError, get_storage
@@ -49,15 +50,27 @@ def capabilities() -> Envelope[CoreCapabilities]:
 
 
 @router.get("/operations")
-def list_operations(response:Response,session=Depends(get_session),
-        offset:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=100)]=20) -> Envelope[list[dict]]:
-    rows=session.scalars(select(Operation).order_by(Operation.created_at.desc(),Operation.id).offset(offset).limit(limit)).all()
-    response.headers["Cache-Control"]="no-store"
-    return Envelope(data=[{"id":row.id,"state":read(row).model_dump(mode="json")} for row in rows])
+def list_operations(response: Response, actor: Actor, session=Depends(get_session),
+        offset: Annotated[int,Query(ge=0)]=0, limit: Annotated[int,Query(ge=1,le=100)]=20,
+        q: Annotated[str, Query(max_length=120)]="", status: Annotated[str, Query(max_length=40)]="") -> Envelope[list[dict]]:
+    from .gateways.repository_gateway import named_operations, project_matches
+    query = allowed_operations(named_operations(Operation), actor)
+    if q:
+        if "\x00" in q:
+            raise HTTPException(422, "Invalid project query.")
+        query = query.where(project_matches(q) | Operation.id.icontains(q, autoescape=True))
+    if status:
+        query = query.where(Operation.status == status)
+    rows = session.execute(query.order_by(Operation.created_at.desc(), Operation.id).offset(offset).limit(limit))
+    response.headers["Cache-Control"] = "no-store"
+    return Envelope(data=[{"id":row.id, "project_name":name, "created_at":row.created_at,
+        "updated_at":row.updated_at, "state":read(row).model_dump(mode="json")} for row,name in rows])
 
 
 @router.post("/operations", status_code=202)
-def create_operation(request: OperationRequest, session=Depends(get_session), storage=Depends(get_storage)) -> Envelope[dict]:
+def create_operation(request: OperationRequest, actor: Actor, session=Depends(get_session), storage=Depends(get_storage)) -> Envelope[dict]:
+    if actor and request.policy.trace_enabled and not actor.trace:
+        raise HTTPException(403, "无模型对话记录权限。")
     try:
         model = configured_model(request.execution_mode, request.policy)
         row = create(session, RepositoryGateway(session, storage), model, request)
@@ -69,7 +82,7 @@ def create_operation(request: OperationRequest, session=Depends(get_session), st
 
 
 @router.post("/uploads", status_code=202)
-def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, Form(min_length=1, max_length=120)],
+def upload(actor: Actor, archive: Annotated[UploadFile, File()], project_name: Annotated[str, Form(min_length=1, max_length=120)],
         execution_mode: Annotated[Literal["simulation", "model"], Form()] = "simulation",
         trace_enabled: Annotated[bool, Form()] = False,
         execution_scope: Annotated[Literal["information_collection","threat_surface","full_audit"],Form()] = "full_audit",
@@ -80,6 +93,8 @@ def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, 
         raise HTTPException(422, "A ZIP and valid project name are required.")
     if archive.size is not None and archive.size > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "ZIP exceeds 32 MiB.")
+    if actor and trace_enabled and not actor.trace:
+        raise HTTPException(403, "无模型对话记录权限。")
     stored = None
     try:
         from .core.config import ExecutionPolicy
@@ -90,6 +105,9 @@ def upload(archive: Annotated[UploadFile, File()], project_name: Annotated[str, 
         snapshot = repository.accept_upload(stored, project_name.strip())
         request = OperationRequest(snapshot_id=snapshot.id, execution_mode=execution_mode, execution_kind=execution_scope, task_description="按当前阶段依次完成项目信息收集、威胁面分析及静态代码调查；结果仅作为人工复核候选。", policy=policy)
         row = create(session, repository, model, request)
+        if actor:
+            from .observability.events import event
+            event(session, read(row), "operation_owner", {"operator": actor.name})
         session.commit()
     except Exception as exc:
         session.rollback()
@@ -237,8 +255,9 @@ def events(operation_id: UUID, response: Response, session=Depends(get_session),
 
 @router.get("/operations/{operation_id}/trace")
 def trace(operation_id: UUID, response: Response, session=Depends(get_session),
-        after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 20):
-    return event_page(operation_id, response, session, after, limit, True)
+        after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        latest: bool = False, before: Annotated[int | None, Query(gt=0)] = None):
+    return event_page(operation_id, response, session, after, limit, True, latest=latest, before=before)
 
 
 @router.get("/operations/{operation_id}/artifacts")

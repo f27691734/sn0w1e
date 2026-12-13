@@ -46,6 +46,10 @@ def assemble(chunks, limit, observe, started):
             usage = {k: v for k, v in packet["usage"].items()
                      if k in ("prompt_tokens", "completion_tokens", "total_tokens")
                      and type(v) is int and 0 <= v < 2**53}
+            details = packet["usage"].get("prompt_tokens_details")
+            cached = details.get("cached_tokens") if isinstance(details, dict) else None
+            if type(cached) is int and 0 <= cached <= usage.get("prompt_tokens", -1):
+                usage["prompt_tokens_details"] = {"cached_tokens": cached}
         choices = packet.get("choices")
         if choices == []:
             continue  # Usage trailer

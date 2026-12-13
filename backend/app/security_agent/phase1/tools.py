@@ -5,10 +5,11 @@ from uuid import UUID
 
 from pydantic import Field
 
+from ..core.paging import fit_page, result_fragment
 from ..core.errors import AgentError
 from ..schemas.common import Contract,Phase,ResultStatus
 from ..tools.registry import ToolRegistry,ToolSpec
-from .contracts import ProjectProfile
+from .contracts import ProjectProfile, ComponentProfile
 
 
 class Page(Contract):
@@ -27,7 +28,21 @@ class MetadataPage(Contract):
     task_id:UUID|None=None
     body_access:Literal['not_disclosed']='not_disclosed'
 
+class ResultsPage(Contract):
+    cursor: int | str = 0
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class DraftBatch(Contract):
+    components: tuple[ComponentProfile, ...] = Field(min_length=1, max_length=20)
+
+
+class DraftCount(Contract):
+    staged: int
+
+
 class TaskResults(Contract):
+    fragment: dict | None = None
     items:tuple[dict,...]
     total:int
 
@@ -62,8 +77,8 @@ def attach_recon_tools(registry,recon,task=None):
         all_items=recon.cache()['facts'];indexes=range(task.first,task.end) if task else range(len(all_items))
         indexes=[i for i in indexes if kinds is None or all_items[i]['kind'] in kinds]
         selected=indexes[args.cursor:args.cursor+args.limit];end=args.cursor+len(selected)
-        return {'status':'paginated' if end<len(indexes) else 'complete','next_cursor':str(end) if end<len(indexes) else None,
-            'data':{'items':[all_items[i] for i in selected],'fact_indexes':selected,'total':len(indexes),'task_id':str(task.task_id) if task else None,'body_access':'not_disclosed'}}
+        return fit_page({'status':'paginated' if end<len(indexes) else 'complete','next_cursor':str(end) if end<len(indexes) else None,
+            'data':{'items':[all_items[i] for i in selected],'fact_indexes':selected,'total':len(indexes),'task_id':str(task.task_id) if task else None,'body_access':'not_disclosed'}}, args.cursor, recon.operation.request.policy.tool_result_bytes)
     def task_data(args,context):
         if task is None:raise AgentError('recon_task_not_active')
         return facts(args,context)
@@ -76,15 +91,57 @@ def attach_recon_tools(registry,recon,task=None):
     def components(args,context):
         values=recon.cache()['components'];end=min(len(values),args.cursor+args.limit)
         context.check_deadline()
-        return {'status':'paginated' if end<len(values) else 'complete','next_cursor':str(end) if end<len(values) else None,
-            'data':{'items':values[args.cursor:end],'total':len(values),'body_access':'not_disclosed'}}
+        return fit_page({'status':'paginated' if end<len(values) else 'complete','next_cursor':str(end) if end<len(values) else None,
+            'data':{'items':values[args.cursor:end],'total':len(values),'body_access':'not_disclosed'}}, args.cursor, recon.operation.request.policy.tool_result_bytes)
     def results(args,context):
-        selected=recon.state.tasks[args.cursor:args.cursor+args.limit];end=args.cursor+len(selected)
         context.check_deadline()
-        return {'status':'paginated' if end<len(recon.state.tasks) else 'complete','next_cursor':str(end) if end<len(recon.state.tasks) else None,
-            'data':{'items':[{'task_id':str(t.task_id),'status':t.status,'observations':t.observations.model_dump(mode='json') if t.observations else None,'error_code':t.error_code} for t in selected],'total':len(recon.state.tasks)}}
+        raw, sep, offset = str(args.cursor).partition(":")
+        if not raw.isdecimal() or (sep and not offset.isdecimal()) or len(str(args.cursor)) > 24:
+            raise AgentError("page_cursor_invalid")
+        cursor = int(raw)
+        tasks = recon.state.tasks
+        if cursor > len(tasks) or (sep and cursor == len(tasks)):
+            raise AgentError("page_cursor_invalid")
+        selected = tasks[cursor:cursor + args.limit]
+        end = cursor + len(selected)
+        items = [{"task_id": str(t.task_id), "status": t.status, "error_code": t.error_code,
+                  "observations": t.observations.model_dump(mode="json") if t.observations else None}
+                 for t in selected]
+        limit = recon.operation.request.policy.tool_result_bytes
+        if not sep:
+            try:
+                return fit_page({"status": "paginated" if end < len(tasks) else "complete",
+                    "next_cursor": str(end) if end < len(tasks) else None,
+                    "data": {"items": items, "total": len(tasks)}}, cursor, limit)
+            except AgentError as exc:
+                if exc.code != "page_item_too_large" or not items:
+                    raise
+        expected = recon.state.result_offsets.get(items[0]["task_id"], 0)
+        if sep and int(offset) != expected:
+            raise AgentError("page_cursor_invalid", tool_guidance=(f"使用 cursor={cursor}:{expected}",))
+        return result_fragment(items[0], cursor, expected, len(tasks), limit)
+
+    def stage(args, context):
+        context.check_deadline()
+        if recon.state.profile:
+            raise AgentError("recon_profile_already_saved")
+        recon.validate_components(args.components)
+        drafts = dict(recon.state.component_drafts)
+        drafts.update({str(c.component_id): c for c in args.components})
+        if len(drafts)>500 or sum(len(c.model_dump_json().encode()) for c in drafts.values())>1048576:
+            raise AgentError("recon_component_draft_limit")
+        recon.update(component_drafts=drafts)
+        return {"status":"complete", "data":{"staged":len(drafts)}}
+
     def profile(args,context):
-        context.check_deadline();recon.accept_profile(args)
+        context.check_deadline()
+        if recon.state.component_drafts:
+            if len({c.component_id for c in args.components}) != len(args.components):
+                raise AgentError("recon_component_coverage_incomplete")
+            combined = dict(recon.state.component_drafts)
+            combined.update({str(c.component_id):c for c in args.components})
+            args = ProjectProfile.model_validate({**args.model_dump(), "components":list(combined.values())})
+        recon.accept_profile(args)
         return {'status':'complete','data':{'saved':True,'snapshot_id':str(recon.operation.snapshot_id)}}
     def append(args,context):
         context.check_deadline();row,ref,next_cursor=recon.append_inventory(args.cursor)
@@ -93,7 +150,8 @@ def attach_recon_tools(registry,recon,task=None):
     specs=[('get_recon_task_metadata','分批获取当前子任务声明性元数据；必须读完。禁止函数体和调用链。',Page,MetadataPage,task_data)] if task else [
         ('get_recon_summary','读取程序核验摘要、组件线索、历史可用性与分批任务统计。',Empty,Summary,summary),
         ('get_component_metadata','分页读取全部程序确定的组件边界，不按目录断言职责。',Page,MetadataPage,components),
-        ('get_recon_task_results','分页读取已校验的独立模型子任务结果；不共享对话历史。',Page,TaskResults,results),
+        ('get_recon_task_results','按 next_cursor 原样继续。超大记录以 fragment 分段返回，读完最后一段才算完成。',ResultsPage,TaskResults,results),
+        ('stage_profile_components','组件过多时分批暂存组件，同 ID 后一次覆盖。最后提交画像的 components 可为空，程序合并后完整校验。',DraftBatch,DraftCount,stage),
         ('submit_project_profile','提交统一Project Profile；严格区分事实、推断和未知，引用程序来源。',ProjectProfile,SavedProfile,profile),
         ('append_file_inventory','按顺序写入20个程序核验资产；cursor从0开始按next_cursor继续，直至无下一页。禁止替换资产表。',InventoryPage,InventoryResult,append)]
     for name,description,kinds in (

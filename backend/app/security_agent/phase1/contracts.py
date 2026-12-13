@@ -99,6 +99,8 @@ class ReconState(Contract):
     completed_task_ids: tuple[UUID, ...] = ()
     delivered_task_ids: tuple[UUID, ...] = ()
     delivered_fact_indexes: tuple[int, ...] = ()
+    result_offsets: dict[str, int] = Field(default_factory=dict)
+    component_drafts: dict[str, ComponentProfile] = Field(default_factory=dict)
     inventory_pages: tuple[int, ...] = ()
     inventory_artifact_id: UUID | None = None
     profile: ProjectProfile | None = None

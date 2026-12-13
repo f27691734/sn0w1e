@@ -4,6 +4,7 @@ from typing import Callable
 
 from pydantic import BaseModel,ValidationError
 
+from ..core.paging import schema_for_model
 from ..core.errors import AgentError
 from ..schemas.common import Phase, ResultStatus, ToolResult
 from .permissions import ToolContext
@@ -36,7 +37,7 @@ class ToolRegistry:
 
     def definitions(self, phase):
         return [{"type": "function", "function": {"name": spec.id, "description": spec.description,
-            "parameters": spec.input_schema.model_json_schema()}} for spec in self._tools.values() if Phase(phase) in spec.phases]
+            "parameters": schema_for_model(spec.input_schema.model_json_schema())}} for spec in self._tools.values() if Phase(phase) in spec.phases]
 
     def catalog(self, phase):
         return [{"tool_id": item.id, "permission": item.permission, "timeout_seconds": item.timeout_seconds,
@@ -50,9 +51,10 @@ class ToolRegistry:
         if spec is None or Phase(phase) not in spec.phases:
             return rejected("tool_not_authorized")
         try:
-            if len(arguments.encode()) > 16000:
+            limit = 48000 if name == "submit_project_profile" else 16000
+            if len(arguments.encode()) > limit:
                 return rejected("tool_input_invalid", limitations=(
-                    "工具参数超过 16000 UTF-8 字节，请精简重复描述，保留必需字段与来源。",
+                    f"工具参数超过 {limit} UTF-8 字节，请精简重复描述，保留必需字段与来源。",
                 ))
             value = spec.input_schema.model_validate_json(arguments)
         except ValidationError as exc:

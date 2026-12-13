@@ -57,6 +57,7 @@ def failure_summary(exc, summary):
         "PoolTimeout",
         "ConnectError",
         "ReadError",
+        "RemoteProtocolError",
         "JSONDecodeError",
         "ValidationError",
         "ValueError",
@@ -74,3 +75,39 @@ def failure_summary(exc, summary):
             for item in cause.errors(include_input=False, include_url=False)[:8]
         ]
     return result
+
+
+def usage_summary(payload):
+    """A missing provider count is unknown. Never publish vendor extensions."""
+    try:
+        raw = json.loads(payload.get("body", "")).get("usage")
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    keys = ["prompt_tokens", "completion_tokens", "total_tokens"]
+    result = {key: raw[key] for key in keys if type(raw.get(key)) is int and 0 <= raw[key] < 2**53}
+    details = raw.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    if type(cached) is int and 0 <= cached <= result.get("prompt_tokens", -1):
+        result["cached_tokens"] = cached
+    return result
+
+
+def trace_response(payload):
+    """Keep the public assistant message, never provider reasoning extensions."""
+    if payload.get("format") != "openai_http":
+        return payload
+    try:
+        body = json.loads(payload["body"])
+    except (TypeError, ValueError, KeyError):
+        return {**payload, "body": "", "body_omitted": True}
+    def strip(value):
+        if isinstance(value, dict):
+            return {k: strip(v) for k, v in value.items()
+                    if not k.lower().startswith(("reasoning", "thinking", "internal_reasoning"))}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+    clean = strip(body)
+    return payload if clean == body else {**payload, "body": json.dumps(clean, ensure_ascii=False)}

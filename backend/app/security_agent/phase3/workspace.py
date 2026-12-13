@@ -1,5 +1,6 @@
 """Durable audit plan, exhaustive byte coverage, independent results and publication gates."""
 
+from collections import defaultdict
 from uuid import UUID, uuid4, uuid5
 from ..artifacts.contracts import ArtifactContractError, ValidationIssue
 from ..core.errors import AgentError
@@ -508,12 +509,12 @@ class AuditWorkspace:
 
     def coverage(self):
         rows = []
+        grouped = defaultdict(list)
+        for task in self.state.tasks:
+            grouped[task.file_id, task.kind == "baseline"].append(task)
+        candidate_files = {r.location.file_id for r in self.candidates()}
         for asset in self.inputs().files:
-            tasks = [
-                t
-                for t in self.state.tasks
-                if t.kind == "baseline" and t.file_id == asset.file_id
-            ]
+            tasks = grouped[asset.file_id, True]
             spans = [
                 (t.start_byte, t.end_byte) for t in tasks if t.status == "complete"
             ]
@@ -531,15 +532,11 @@ class AuditWorkspace:
                 else "pending"
             )
             reviewed = sum(high - low for low, high in spans)
-            deep = [
-                t
-                for t in self.state.tasks
-                if t.kind != "baseline" and t.file_id == asset.file_id
-            ]
+            deep = grouped[asset.file_id, False]
             audit_status = "basic_audited" if status == "reviewed" else status
-            if status == "reviewed" and any(t.status == "complete" for t in deep):
+            if status == "reviewed" and deep and all(t.status == "complete" for t in deep):
                 audit_status = "deep_audited"
-            if any(r.location.file_id == asset.file_id for r in self.candidates()):
+            if asset.file_id in candidate_files:
                 audit_status = "finding_identified"
             rows.append(
                 {

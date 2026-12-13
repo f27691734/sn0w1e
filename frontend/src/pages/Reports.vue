@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { errorMessage, formatTime, get, post, reviewLabels, severityLabels, type Job } from '../api'
+import { downloadReport, errorMessage, formatTime, get, post, reviewLabels, severityLabels, type Job } from '../api'
 import { reportDownload, reportFormats, reportStatusLabels, type AuditReport } from '../report-api'
 
 const route = useRoute()
@@ -13,6 +13,9 @@ const statuses = ref(['pending', 'confirmed', 'false_positive'])
 const severities = ref(['critical', 'high', 'medium', 'low'])
 const includeAI = ref(true)
 const error = ref('')
+async function exportFile(path:string){
+  try {await downloadReport(path)} catch(e) {error.value=errorMessage(e)}
+}
 const busy = ref(false)
 const offset = ref(0)
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -85,7 +88,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       <el-table-column label="生成时间" min-width="170"><template #default="{ row }">{{ formatTime(row.created_at) }}</template></el-table-column>
       <el-table-column label="状态" width="110"><template #default="{ row }">{{ reportStatusLabels[row.status] }}</template></el-table-column>
       <el-table-column label="发现数量" width="110"><template #default="{ row }">{{ row.metrics.findings ?? '—' }}</template></el-table-column>
-      <el-table-column label="导出" min-width="230"><template #default="{ row }"><div v-if="row.status === 'completed'" class="actions"><a v-for="format in reportFormats" :key="format" :href="reportDownload(row.id, format)">{{ format.toUpperCase() }}</a></div></template></el-table-column>
+      <el-table-column label="导出" min-width="230"><template #default="{ row }"><div v-if="row.status === 'completed'" class="actions"><a v-for="format in reportFormats" :key="format" href="#" @click.prevent="exportFile(reportDownload(row.id,format))">{{ format.toUpperCase() }}</a></div></template></el-table-column>
     </el-table>
     <div class="actions pager"><el-button :disabled="!offset" @click="load(offset - 20)">上一页</el-button><el-button :disabled="reports.length < 20" @click="load(offset + 20)">下一页</el-button><el-button @click="load()">刷新报告</el-button></div>
   </section>

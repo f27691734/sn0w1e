@@ -87,3 +87,13 @@ class RepositoryGateway:
         self.session.add(row); self.session.flush()
         self.verify(row.id)
         return row
+
+
+def named_operations(operation):
+    return (select(operation, Project.name)
+            .join(RepositorySnapshot, RepositorySnapshot.id == operation.snapshot_id)
+            .join(Project, Project.id == RepositorySnapshot.project_id))
+
+
+def project_matches(text):
+    return Project.name.icontains(text, autoescape=True)

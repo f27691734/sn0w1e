@@ -79,6 +79,16 @@ class ReconWorkspace:
             self.update(delivered_fact_indexes=tuple(sorted(set(self.state.delivered_fact_indexes)|set(indexes))))
         elif result.tool_id=='get_recon_task_results':
             ids=tuple(UUID(row['task_id']) for row in result.data['items'])
+            fragment = result.data.get("fragment")
+            if fragment:
+                offsets = dict(self.state.result_offsets)
+                key = fragment["task_id"]
+                if fragment["start"] != offsets.get(key, 0):
+                    raise AgentError("page_cursor_invalid")
+                offsets[key] = fragment["end"]
+                if fragment["end"] == fragment["total"]:
+                    ids = (UUID(key),)
+                self.update(result_offsets=offsets)
             self.update(delivered_task_ids=tuple(sorted(set(self.state.delivered_task_ids)|set(ids),key=str)))
 
     def check_assessments(self,items):
@@ -104,16 +114,13 @@ class ReconWorkspace:
         self.task_update(task,status='complete',observations=result,error_code=None,validation_errors=())
         self.update(completed_task_ids=tuple(sorted(set(self.state.completed_task_ids)|{task.task_id},key=str)))
 
-    def accept_profile(self,value):
-        profile=ProjectProfile.model_validate(value)
-        if (profile.operation_id,profile.session_id,profile.snapshot_id,profile.simulation)!=(self.operation.operation_id,
-            self.operation.session_id,self.operation.snapshot_id,self.operation.identity.simulation):raise AgentError('recon_profile_scope_invalid')
-        if any(task.status!='complete' for task in self.state.tasks):raise AgentError('recon_tasks_incomplete')
-        if {task.task_id for task in self.state.tasks}-set(self.state.delivered_task_ids):raise AgentError('recon_task_results_not_read')
-        if profile.project_id!=self.operation.project_id:raise AgentError('recon_profile_scope_invalid')
-        expected={row['component_id'] for row in self.cache()['components']}
-        if {str(row.component_id) for row in profile.components}!=expected:raise AgentError('recon_component_coverage_incomplete')
-        for index, component in enumerate(profile.components):
+    def validate_components(self, components):
+        keys = {row.component_id for row in components}
+        if len(keys) != len(components) or not {str(k) for k in keys} <= {
+            row["component_id"] for row in self.cache()["components"]
+        }:
+            raise AgentError("recon_component_coverage_incomplete")
+        for index, component in enumerate(components):
             self.check_assessments((component.responsibility,))
             if component.responsibility.basis=='observed':raise AgentError('recon_component_responsibility_requires_inference')
             declared={fact['data']['package'] for fact in self.cache()['facts'] if fact['kind']=='dependency' and fact['data'].get('component_id')==str(component.component_id)}
@@ -132,11 +139,22 @@ class ReconWorkspace:
                     relevant.extend(self.artifacts.execution.receipts[str(ref)].data.get('items',[]))
                 if not any(fact.get('kind') in {'dependency','build','import','interface'} and fact.get('data',{}).get('component_id')==str(component.component_id) for fact in relevant):
                     raise AgentError('recon_component_inference_requires_declarations')
+
+    def accept_profile(self,value):
+        profile=ProjectProfile.model_validate(value)
+        if (profile.operation_id,profile.session_id,profile.snapshot_id,profile.simulation)!=(self.operation.operation_id,
+            self.operation.session_id,self.operation.snapshot_id,self.operation.identity.simulation):raise AgentError('recon_profile_scope_invalid')
+        if any(task.status!='complete' for task in self.state.tasks):raise AgentError('recon_tasks_incomplete')
+        if {task.task_id for task in self.state.tasks}-set(self.state.delivered_task_ids):raise AgentError('recon_task_results_not_read')
+        if profile.project_id!=self.operation.project_id:raise AgentError('recon_profile_scope_invalid')
+        expected={row['component_id'] for row in self.cache()['components']}
+        if {str(row.component_id) for row in profile.components}!=expected:raise AgentError('recon_component_coverage_incomplete')
+        self.validate_components(profile.components)
         expected_languages=set(self.cache()['summary']['languages']) or {'Other'}
         if {item.value for item in profile.languages}!=expected_languages:raise AgentError('recon_language_profile_invalid')
         for category in ('languages','build_systems','project_types','frameworks','runtime_types','historical_signals','facts','inferences'):
             self.check_assessments(getattr(profile,category))
-        self.update(profile=profile)
+        self.update(profile=profile, component_drafts={})
 
     def append_inventory(self,cursor):
         files=self.cache()['files'];end=min(cursor+20,len(files));pages=set(self.state.inventory_pages)

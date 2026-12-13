@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import CodeFiles from '../components/CodeFiles.vue'
 import ContextExplorer from '../components/ContextExplorer.vue'
-import { errorMessage, formatTime, get, jobLabels, scannerLabels, type Job, type ScanEvent } from '../api'
+import { access, errorMessage, formatTime, get, jobLabels, scannerLabels, type Job, type ScanEvent } from '../api'
 
 const id = String(useRoute().params.id)
 const scan = ref<Job>()
@@ -22,7 +22,19 @@ async function refresh() {
   }
 }
 
+let poll: ReturnType<typeof setTimeout>
+async function loadEvents(){
+  try {
+    const rows=await get<ScanEvent[]>('/scans/'+id+'/events',{after:events.value.at(-1)?.id||0})
+    events.value.push(...rows)
+    streamError.value=false
+    await refresh()
+    if(!rows.length && ['failed','completed'].includes(scan.value?.status||''))return
+  } catch { streamError.value=true }
+  if(!disposed) poll=setTimeout(loadEvents,2500)
+}
 function subscribe() {
+  if(access.enabled){void loadEvents();return}
   stream = new EventSource('/api/v1/scans/' + id + '/stream')
   stream.onopen = () => { streamError.value = false }
   stream.onerror = () => { streamError.value = true }
@@ -43,6 +55,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  clearTimeout(poll)
   stream?.close()
 })
 </script>

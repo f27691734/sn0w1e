@@ -4,11 +4,18 @@ import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { init, use, type EChartsType } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { errorMessage, findingTypeLabels, severityLabels } from '../api'
+import { access, get, errorMessage, findingTypeLabels, severityLabels } from '../api'
 import { useDashboardStore } from '../store'
 
 use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
+const legacy = ['local','admin'].includes(access.role)
+const counts=ref<Record<string,Record<string,number>>>({})
+const statsError=ref('')
+onMounted(async()=>{
+  try {counts.value=await get<typeof counts.value>('/security-agent/statistics')}
+  catch(e){statsError.value=errorMessage(e)}
+})
 const store = useDashboardStore()
 const chartElement = ref<HTMLElement>()
 const error = ref('')
@@ -17,6 +24,7 @@ let observer: ResizeObserver | undefined
 
 onMounted(async () => {
   try {
+    if (!legacy) return
     await store.load()
     await nextTick()
     if (!chartElement.value || !store.statistics) return
@@ -46,8 +54,22 @@ onBeforeUnmount(() => {
 <template>
   <header class="page-header">
     <div><h1>安全审计概览</h1><p class="subtitle">查看扫描活动和安全发现的分布。</p></div>
-    <RouterLink class="el-button el-button--primary" to="/scans/new">新建扫描</RouterLink>
+    <RouterLink v-if="access.role!=='reader'" class="el-button el-button--primary" to="/scans/new">新建扫描</RouterLink>
   </header>
+  <el-alert v-if="statsError" :title="statsError" type="error"/>
+  <section class="panel"><h2>AI 分析任务</h2>
+    <div v-for="(group,mode) in counts" :key="mode">
+      <h3>{{ mode==='model'?'真实模型':'模拟任务' }} · {{ Object.values(group).reduce((a,b)=>a+b,0) }} 项</h3>
+      <div class="metrics">
+        <div class="metric">等待与运行<strong>{{ (group.running||0)+(group.queued||0) }}</strong></div>
+        <div class="metric">暂停与失败<strong>{{ (group.paused||0)+(group.failed||0) }}</strong></div>
+        <div class="metric">三阶段完成<strong>{{ group.phase_3_completed||0 }}</strong></div>
+        <div class="metric">有缺口完成<strong>{{ group.phase_3_completed_with_gaps||0 }}</strong></div>
+      </div>
+    </div>
+    <RouterLink to="/scans">查看项目及各阶段状态 →</RouterLink>
+  </section>
+  <template v-if="legacy"><h2>独立规则扫描与历史数据</h2>
   <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
   <div v-else-if="store.statistics">
     <section class="metrics" aria-label="审计统计">
@@ -80,4 +102,5 @@ onBeforeUnmount(() => {
     </div>
   </div>
   <el-skeleton v-else animated :rows="8" />
+</template>
 </template>

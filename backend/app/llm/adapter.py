@@ -19,7 +19,7 @@ class LLMError(RuntimeError):
 
 class FunctionCall(BaseModel):
     name: str = Field(max_length=100, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    arguments: str = Field(max_length=16000)
+    arguments: str = Field(max_length=48000)
 
 
 class ToolCall(BaseModel):

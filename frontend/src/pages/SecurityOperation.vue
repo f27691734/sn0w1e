@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import OperationEvents from '../components/OperationEvents.vue'
 import OperationTasks from '../components/OperationTasks.vue'
 import ModelTraceViewer from '../components/ModelTraceViewer.vue'
-import { errorMessage, get, post, severityLabels } from '../api'
+import { access, errorMessage, get, post } from '../api'
 import { operationLabels, type Operation } from '../security-agent-api'
+import AgentReport from '../components/AgentReport.vue'
+import ArtifactReader from '../components/ArtifactReader.vue'
+import OperationMetrics from '../components/OperationMetrics.vue'
 const id = String(useRoute().params.id)
+const writable = access.role!=='reader'
 interface ContextUsage {
   protocol:string; message_bytes:number; definition_bytes:number; envelope_bytes:number
   total_bytes:number; budget_bytes:number; remaining_bytes:number
@@ -20,19 +24,14 @@ const tasksPhase = ref(0)
 const dispatchNotice = ref('')
 const resourceError = ref('')
 let generation = 0
-const content = ref('')
+
 const error = ref('')
 const traceOpen = ref(false)
-const threatModel = ref('')
+
 interface AuditSummary { summary:{ unknown_checks:number;unresolved_paths:number;assets:number;code_files:number;files_reviewed:number;files_failed:number;reviewed_bytes:number;code_bytes:number;tasks:number;tasks_complete:number;tasks_failed:number;investigations:number;investigations_complete:number;candidates:number;phase_completed:boolean;simulation:boolean } }
 const audit = ref<AuditSummary>()
-interface Candidate { id:string;title:string;summary:string;classification:string;severity:string;confidence:number;location:{path:string;start_line:number;end_line:number};simulation:boolean }
-const candidates = ref<Candidate[]>([])
 const candidateContent = ref('')
-const candidateDetail = ref<{ draft:{title:string;summary:string;security_impact:string;remediation:string;parameter_propagation:string;assumptions:string[];unknowns:string[]}; code_excerpt:string;cvss_vector:string|null;cvss_score:number|null;classification_notes:string[] }>()
-const classificationLabels:Record<string,string> = { confirmed_vulnerability:'静态高置信候选（待人工）',high_confidence_vulnerability:'高置信漏洞候选',potential_vulnerability:'潜在漏洞',security_weakness:'安全弱点',unknown:'待核实' }
-const candidateCursor = ref(0)
-const candidateHasNext = ref(false)
+const candidateDetail = ref<{ draft:{evidence_ids:string[];title:string;summary:string;security_impact:string;remediation:string;parameter_propagation:string;assumptions:string[];unknowns:string[]}; code_excerpt:string;cvss_vector:string|null;cvss_score:number|null;classification_notes:string[] }>()
 interface ReconFailure { session_id:string; status:string; task_id:string; category:string; first:number; end:number; error_code:string|null; validation_errors:Array<{path:string;type:string}>; repair_attempts?:number; model_attempts:number }
 const reconFailures = ref<ReconFailure[]>([])
 const reconCursor = ref(0)
@@ -70,6 +69,7 @@ async function load() {
     const data = await get<NonNullable<typeof detail.value>>(prefix)
     if (!active()) return
     detail.value = data
+    if(data.state.status!=='queued' && data.activity?.kind==='model_attempt_reserved')dispatchNotice.value=''
     revision.value++
     error.value = ''
     const [files, summary] = await Promise.allSettled([
@@ -107,52 +107,61 @@ async function retrySynthesis() {
   catch(cause){error.value=errorMessage(cause)}
   finally{retryingSynthesis.value=false}
 }
+async function submitAction(path:string) {
+  const result=await post<{dispatched:boolean}>('/security-agent/operations/'+id+path,{})
+  dispatchNotice.value=result.dispatched?'':'操作已保存，队列派发暂未成功，请检查 Worker 与 Redis。'
+  await load()
+}
 async function startPhase3() {
-  try { await post('/security-agent/operations/'+id+'/phase-3',{}); await load() }
+  try { await submitAction('/phase-3') }
   catch(cause) { error.value=errorMessage(cause) }
 }
-async function loadCandidates(cursor=0) {
-  try {
-    const data=await get<{items:Candidate[];next_cursor:number|null}>('/security-agent/operations/'+id+'/phase-3/candidates',{cursor,limit:20})
-    candidates.value=data.items;candidateCursor.value=cursor;candidateHasNext.value=data.next_cursor!==null
-  } catch(cause) { error.value=errorMessage(cause) }
-}
+const evidenceContent = ref('')
+const selectedId = ref('')
+let evidenceTicket=0
 async function readCandidate(candidateId:string) {
-  try { const data=await get<NonNullable<typeof candidateDetail.value>>('/security-agent/operations/'+id+'/phase-3/candidates/'+candidateId);candidateDetail.value=data;candidateContent.value=JSON.stringify(data,null,2) }
-  catch(cause) { error.value=errorMessage(cause) }
+  const ticket=++evidenceTicket
+  evidenceContent.value=''
+  selectedId.value=''
+  try {
+    const data=await get<NonNullable<typeof candidateDetail.value>>('/security-agent/operations/'+id+'/phase-3/candidates/'+candidateId)
+    if(ticket!==evidenceTicket)return
+    candidateDetail.value=data
+    selectedId.value=candidateId
+    candidateContent.value=JSON.stringify(data,null,2)
+    await nextTick()
+    document.getElementById('record')?.scrollIntoView({block:'start'})
+  } catch(cause){if(ticket===evidenceTicket)error.value=errorMessage(cause)}
+}
+async function readEvidence(evidence:string){
+  const ticket=++evidenceTicket
+  try{
+    const data=await get('/security-agent/operations/'+id+'/phase-3/evidence/'+evidence)
+    if(ticket===evidenceTicket)evidenceContent.value=JSON.stringify(data,null,2)
+  }catch(e){if(ticket===evidenceTicket)evidenceContent.value=errorMessage(e)}
 }
 function showTasks(phase:number) {
   tasksPhase.value=phase
   tasksRevision.value++
 }
 async function retryAuditTask(taskId:string) {
-  try { await post('/security-agent/operations/'+id+'/phase-3/tasks/'+taskId+'/retry',{}); await load();showTasks(3) }
+  try { await submitAction('/phase-3/tasks/'+taskId+'/retry');showTasks(3) }
   catch(cause) { error.value=errorMessage(cause) }
 }
 async function finalizeGaps() {
-  try { await post('/security-agent/operations/'+id+'/phase-3/finalize-with-gaps',{}); await load() }
+  try { await submitAction('/phase-3/finalize-with-gaps') }
   catch(cause) { error.value=errorMessage(cause) }
 }
 async function startPhase2() {
-  try { await post('/security-agent/operations/'+id+'/phase-2',{}); await load() }
+  try { await submitAction('/phase-2') }
   catch(cause) { error.value=errorMessage(cause) }
 }
-async function readThreatModel() {
-  showTasks(2)
-  try {
-    threatModel.value=JSON.stringify(await get('/security-agent/operations/'+id+'/phase-2'),null,2)
-  } catch(cause) { error.value=errorMessage(cause) }
-}
 async function retryTask(taskId:string) {
-  try { await post('/security-agent/operations/'+id+'/phase-2/tasks/'+taskId+'/retry',{}); await load(); await readThreatModel() }
+  try { await submitAction('/phase-2/tasks/'+taskId+'/retry'); showTasks(2) }
   catch(cause) { error.value=errorMessage(cause) }
 }
 async function control(action:string) {
   try { await post('/security-agent/operations/'+id+'/control',{action}); await load() }
-  catch(cause) { error.value=errorMessage(cause) }
-}
-async function readArtifact(artifactId:string) {
-  try { const data=await get<{markdown:string}>('/security-agent/operations/'+id+'/artifacts/'+artifactId); content.value=data.markdown }
   catch(cause) { error.value=errorMessage(cause) }
 }
 onMounted(load)
@@ -196,17 +205,18 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     <p class="subtitle">信息收集 → 威胁面分析 → 代码调查。候选、未解析路径和覆盖缺口分别保留；覆盖完成不代表没有漏洞，最终裁决属于人工。</p>
     <el-alert v-if="detail.state.error_code" :title="detail.state.error_code" type="warning" :closable="false" />
     <div class="actions">
-      <el-button v-if="detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">重试主汇总调用（保留子任务）</el-button>
-      <el-button v-if="detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>
-      <el-button v-if="detail.state.phase===3" @click="loadCandidates()">查看安全候选</el-button>
+      <el-button v-if="writable && detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">重试主汇总调用（保留子任务）</el-button>
+      <el-button v-if="writable && detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>
+      <a href="#report">审核与报告</a>
+      <a href="#artifacts">阶段产物</a>
       <el-button v-if="detail.state.phase===3" @click="showTasks(3)">查看调查任务</el-button>
-      <el-button v-if="detail.state.error_code==='audit_tasks_incomplete'" @click="finalizeGaps">保留失败并生成缺口产物</el-button>
-      <el-button v-if="detail.state.status==='phase_1_completed'" @click="startPhase2">继续威胁面分析</el-button>
-      <el-button v-if="detail.state.phase===2" @click="readThreatModel">查看威胁模型和接口任务</el-button>
-      <el-button v-if="['queued','running'].includes(detail.state.status)" @click="control('pause')">暂停</el-button>
-      <el-button v-if="detail.state.status==='paused' && !['recon_tasks_incomplete','threat_tasks_incomplete','audit_tasks_incomplete','artifact_contract_failed'].includes(detail.state.error_code || '')" @click="control('resume')">继续</el-button>
-      <el-button v-if="['queued','running','paused'].includes(detail.state.status)" @click="control('cancel')">取消</el-button>
-      <el-button v-if="detail.state.request.policy.trace_enabled" @click="traceOpen = !traceOpen" :aria-expanded="traceOpen">{{ traceOpen ? '收起模型对话' : '查看模型对话' }}</el-button>
+      <el-button v-if="writable && detail.state.error_code==='audit_tasks_incomplete'" @click="finalizeGaps">保留失败并生成缺口产物</el-button>
+      <el-button v-if="writable && detail.state.status==='phase_1_completed'" @click="startPhase2">继续威胁面分析</el-button>
+      <el-button v-if="detail.state.phase===2" @click="showTasks(2)">查看接口任务</el-button>
+      <el-button v-if="writable && ['queued','running'].includes(detail.state.status)" @click="control('pause')">暂停</el-button>
+      <el-button v-if="writable && detail.state.status==='paused' && !['recon_tasks_incomplete','threat_tasks_incomplete','audit_tasks_incomplete','artifact_contract_failed'].includes(detail.state.error_code || '')" @click="control('resume')">继续</el-button>
+      <el-button v-if="writable && ['queued','running','paused'].includes(detail.state.status)" @click="control('cancel')">取消</el-button>
+      <el-button v-if="access.trace && detail.state.request.policy.trace_enabled" @click="traceOpen = !traceOpen" :aria-expanded="traceOpen">{{ traceOpen ? '收起模型对话' : '查看模型对话' }}</el-button>
     </div>
     <details v-if="detail.work.artifact_errors.length"><summary>产物校验错误</summary><pre>{{ JSON.stringify(detail.work.artifact_errors,null,2) }}</pre></details>
   </section>
@@ -221,36 +231,30 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <p>错误码：{{ task.error_code }} · 模型调用 {{ task.model_attempts }} · 引用修正 {{ task.repair_attempts || 0 }}/2</p>
       <p v-for="(issue,index) in task.validation_errors || []" :key="index">校验字段 {{ issue.path }}：{{ issue.type }}</p>
       <p v-if="!task.validation_errors?.length">该记录没有字段级诊断，可通过模型对话检查引用和响应。</p>
-      <el-button type="primary" :disabled="!!reconRetrying || detail.state.status!=='paused'" @click="retryRecon(task.task_id)">重试该子任务</el-button>
+      <el-button type="primary" :disabled="!writable || !!reconRetrying || detail.state.status!=='paused'" @click="retryRecon(task.task_id)">重试该子任务</el-button>
     </article>
     <div class="actions"><el-button :disabled="reconCursor===0" @click="loadReconFailures(reconCursor-20)">上一页失败任务</el-button><el-button :disabled="reconNext===null" @click="reconNext!==null && loadReconFailures(reconNext)">下一页失败任务</el-button></div>
   </section>
   <OperationTasks v-if="detail && tasksPhase === detail.state.phase" :key="tasksPhase"
     :phase="tasksPhase" :operation-id="id" :reload="tasksRevision"
-    :can-retry="detail.state.error_code===(tasksPhase===2 ? 'threat_tasks_incomplete' : 'audit_tasks_incomplete')"
+    :can-retry="writable && detail.state.error_code===(tasksPhase===2 ? 'threat_tasks_incomplete' : 'audit_tasks_incomplete')"
     @retry="tasksPhase===2 ? retryTask($event) : retryAuditTask($event)" />
   <ModelTraceViewer v-if="traceOpen" :key="id" :operation-id="id" @close="traceOpen = false" />
-  <section v-if="detail?.state.phase===3" class="panel"><h2>安全候选 · 待人工复核</h2>
-    <p>这里只列安全问题候选。无安全问题、失败与不确定的调查结果保留在任务记录中；不会自动修改人工审核状态。</p>
-    <el-table :data="candidates" empty-text="点击“查看安全候选”加载；没有候选不代表没有漏洞。">
-      <el-table-column label="标题 / 总结" min-width="320"><template #default="{row}"><el-button link type="primary" @click="readCandidate(row.id)"><strong>{{ row.title }}</strong></el-button><p>{{ row.summary.slice(0,240) }}{{ row.summary.length>240 ? '…' : '' }}</p></template></el-table-column>
-      <el-table-column label="候选分类" min-width="180"><template #default="{row}">{{ classificationLabels[row.classification] || row.classification }}</template></el-table-column><el-table-column label="风险"><template #default="{row}">{{ row.severity==='none' ? '无可量化影响' : severityLabels[row.severity as keyof typeof severityLabels] || row.severity }}</template></el-table-column>
-      <el-table-column label="置信度"><template #default="{row}">{{ Math.round(row.confidence*100) }}%</template></el-table-column>
-      <el-table-column label="代码位置" min-width="200"><template #default="{row}">{{ row.location.path }}:{{ row.location.start_line }}-{{ row.location.end_line }}</template></el-table-column>
-    </el-table>
-    <div class="actions"><el-button :disabled="candidateCursor===0" @click="loadCandidates(candidateCursor-20)">上一页</el-button><el-button :disabled="!candidateHasNext" @click="loadCandidates(candidateCursor+20)">下一页</el-button></div>
-    <article v-if="candidateDetail" class="panel"><h2>{{ candidateDetail.draft.title }}</h2><p>{{ candidateDetail.draft.summary }}</p>
+  <AgentReport v-if="detail" :id="id" :status="detail.state.status" @select="readCandidate" />
+  <section v-if="selectedId" id="record">
+    <article v-if="candidateDetail" class="panel"><el-button @click="selectedId='';candidateDetail=undefined; evidenceTicket++">收起证据</el-button>
+      <h2>{{ candidateDetail.draft.title }}</h2><p>{{ candidateDetail.draft.summary }}</p>
       <h3>问题代码（程序核验）</h3><pre class="source-code">{{ candidateDetail.code_excerpt }}</pre>
       <h3>参数传播</h3><p>{{ candidateDetail.draft.parameter_propagation }}</p>
       <h3>安全影响</h3><p>{{ candidateDetail.draft.security_impact }}</p><h3>修复建议</h3><p>{{ candidateDetail.draft.remediation }}</p>
       <p v-if="candidateDetail.cvss_vector">CVSS 3.1：{{ candidateDetail.cvss_score }} · {{ candidateDetail.cvss_vector }}</p>
       <h3>假设与未知项</h3><p v-for="(item,index) in [...candidateDetail.draft.assumptions,...candidateDetail.draft.unknowns,...candidateDetail.classification_notes]" :key="index">{{ item }}</p>
+      <div class="actions"><el-button v-for="(e,i) in candidateDetail.draft.evidence_ids" :key="e" @click="readEvidence(e)">证据 {{ i+1 }}</el-button></div>
+      <pre v-if="evidenceContent" class="source-code">{{ evidenceContent }}</pre>
       <details><summary>完整候选与证据引用</summary><pre class="source-code">{{ candidateContent }}</pre></details>
     </article>
   </section>
-  <section class="panel"><h2>阶段产物（信息收集 / 威胁面 / 代码调查）</h2><p v-if="!artifacts.length">等待模型生成产物。</p><p v-for="file in artifacts" :key="file.id"><el-button @click="readArtifact(file.id)">{{ file.path }}</el-button> {{ file.status }}</p><pre v-if="content" class="source-code">{{ content }}</pre></section>
-  <section v-if="threatModel" class="panel"><h2>版本化威胁模型</h2><pre class="source-code">{{ threatModel }}</pre>
-  </section>
-
+  <OperationMetrics v-if="detail" :id="id" :status="detail.state.status" />
+  <ArtifactReader :id="id" :files="artifacts"/>
   <OperationEvents :operation-id="id" :revision="revision" />
 </template>
