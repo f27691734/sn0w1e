@@ -18,6 +18,7 @@ const warning = ref('')
 const busy = ref(false)
 const all = ref(false)
 const names: Record<string, string> = {
+  output_validation_failed: '输出字段校验未通过', threat_analysis_blocked: '接口评估尚未全部通过',
   format_correction_scheduled: '已安排一次格式纠正', stage_submission_rejected: '提交清单未通过校验',
   stage_submission_normalized: '提交清单格式已规范化', lease_expired: '后台任务租约已过期',
   artifact_validation_requested: '开始校验阶段文档', artifact_manifest_validated: '阶段文档已通过校验',
@@ -90,6 +91,8 @@ watch(() => props.revision, () => {
         <time>{{ new Date(row.created_at).toLocaleString() }}</time><span class="stage">阶段 {{ row.phase }}</span>
         {{ names[row.kind] || row.kind }}
         {{ row.payload.tool_id || '' }} {{ row.payload.error_code || '' }}
+        <span v-if="row.kind==='output_validation_failed'"> · 主要问题 {{row.payload.primary}} 项，关联提示 {{row.payload.related}} 项</span>
+        <span v-if="Number(row.payload.same_error_tasks)>1"> · 同类失败已涉及 {{row.payload.same_error_tasks}} 个任务</span>
         <span v-if="row.kind==='artifact_contract_rejected'"> · 修复 {{row.payload.repair_count}} / 3 {{row.payload.same_issues?' · 校验问题未变化':''}} {{row.payload.blocked?' · 已暂停':''}}</span>
         <span v-if="row.payload.reason || row.payload.cause"> · {{ row.payload.reason || row.payload.cause }}</span>
         <span v-if="row.kind==='model_stream_progress'"> · {{ row.payload.chunks }} 个分片 · {{ row.payload.elapsed_ms }} ms</span>
@@ -98,6 +101,12 @@ watch(() => props.revision, () => {
         <span v-if="row.payload.delivery_status === 'truncated'"> · 交付已截断，执行状态 {{ row.payload.execution_status }}</span>
         <span v-if="row.payload.bytes_saved"> · 节省 {{ row.payload.bytes_saved }} B</span>
       </summary>
+      <template v-if="row.kind==='output_validation_failed'">
+        <p v-if="Array.isArray(row.payload.groups) && row.payload.groups.some(group => group?.type === 'assumptions_required')">推断和未知项缺少前提说明。请查看下方 assumptions 对应的字段位置。</p>
+        <p v-if="Number(row.payload.omitted)>0">另有 {{row.payload.omitted}} 项未逐条展示，统计已计入。</p>
+      </template>
+      <p v-if="row.payload.error_code==='artifact_code_path_unverified'">引用资料无法核实输出中的文件路径。已保留校验，未接受该结果。</p>
+      <p v-if="row.payload.error_code==='evidence_not_disclosed'">当前会话未收到被引用的证据。</p>
       <pre class="source-code">{{ JSON.stringify(row.payload, null, 2) }}</pre>
     </details>
   </section>

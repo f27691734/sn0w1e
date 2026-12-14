@@ -25,15 +25,32 @@ FORBIDDEN = re.compile(
 )
 
 
-def statements(value):
+def located_statements(value, path=""):
     if isinstance(value, Statement):
-        yield value
+        yield path, value
     elif hasattr(type(value), "model_fields"):
         for name in type(value).model_fields:
-            yield from statements(getattr(value, name))
+            yield from located_statements(getattr(value, name), f"{path}.{name}".strip("."))
     elif isinstance(value, (tuple, list)):
-        for item in value:
-            yield from statements(item)
+        for index, item in enumerate(value):
+            yield from located_statements(item, f"{path}.{index}".strip("."))
+
+
+def statements(value):
+    for _, item in located_statements(value):
+        yield item
+
+
+def checked_field(path, function, *args):
+    """Report only server-defined field paths, never evidence IDs or source text."""
+    try:
+        return function(*args)
+    except AgentError as exc:
+        if exc.code in {"artifact_code_path_unverified", "artifact_code_location_unverified",
+                        "evidence_not_disclosed", "artifact_reference_syntax_invalid"}:
+            exc.validation_errors = ({"path": path, "type": exc.code},)
+            exc.tool_guidance = (f"{path} 未通过来源校验（{exc.code}）。不能猜测或补造引用。",)
+        raise
 
 
 class ThreatWorkspace:
@@ -136,12 +153,12 @@ class ThreatWorkspace:
         )
 
     def validate_statements(self, value, disclosed):
-        entries = tuple(statements(value))
-        for item in entries:
+        entries = tuple(located_statements(value))
+        for path, item in entries:
             if FORBIDDEN.search(item.text):
                 raise AgentError("threat_vulnerability_conclusion_denied")
-            for identifier in item.evidence_ids:
-                self.evidence.verified(identifier, disclosed)
+            for index, identifier in enumerate(item.evidence_ids):
+                checked_field(f"{path}.evidence_ids.{index}", self.evidence.verified, identifier, disclosed)
             # Detect model-invented code paths and declaration line locations.
             links = "".join(
                 f" [元数据](evidence://{identifier})"
@@ -153,7 +170,7 @@ class ThreatWorkspace:
                 self.artifacts.upstream,
                 lambda identifier: self.evidence.verified(identifier, disclosed),
             )
-            resolver.check(item.text + links)
+            checked_field(f"{path}.text", resolver.check, item.text + links)
 
         # Free-text fields outside Statement cannot smuggle unverified paths,
         # locations or a confirmed-vulnerability assertion either.
@@ -168,14 +185,14 @@ class ThreatWorkspace:
         )
         if FORBIDDEN.search(serialized):
             raise AgentError("threat_vulnerability_conclusion_denied")
-        all_ids = {identifier for item in entries for identifier in item.evidence_ids}
+        all_ids = {identifier for _, item in entries for identifier in item.evidence_ids}
         resolver = ReferenceResolver(
             self.operation,
             self.artifacts.execution,
             self.artifacts.upstream,
             lambda identifier: self.evidence.verified(identifier, disclosed),
         )
-        resolver.check(
+        checked_field("submission", resolver.check,
             serialized
             + "".join(f" [元数据](evidence://{identifier})" for identifier in all_ids)
         )

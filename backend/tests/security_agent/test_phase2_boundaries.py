@@ -289,9 +289,13 @@ def test_model_cannot_forge_provenance_or_effective_control(prepared, change, co
         statement["text"] = "已确认漏洞。"
     if change == "missing_upstream":
         threat.artifacts.update(disclosed_upstream=())
-    with pytest.raises(AgentError, match=code):
+    with pytest.raises(AgentError, match=code) as caught:
         threat.accept_context(value)
     assert threat.state.context is None
+    if change in {"fake_evidence", "fake_path", "fake_location"}:
+        field = "evidence_ids.0" if change == "fake_evidence" else "text"
+        assert caught.value.validation_errors[0]["path"] == "attackers.0.description." + field
+        assert "ghost.py" not in str(caught.value.tool_guidance)
 
 
 def test_schema_forbids_effective_or_vulnerability_claims_and_callchain_fields(

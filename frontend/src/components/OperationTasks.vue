@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { get, errorMessage } from '../api'
 const props = defineProps<{ operationId: string; phase: number; canRetry: boolean; reload: number }>()
 const emit = defineEmits<{ retry: [id:string] }>()
-interface Task { id:string; kind?:string; status:string; error_code?:string }
+interface Task { id:string; kind?:string; status:string; error_code?:string; validation_errors?:Array<{path:string;type:string}> }
 const rows = ref<Task[]>([])
 const cursor = ref(0)
 const total = ref(0)
@@ -38,9 +38,15 @@ watch(failed, () => void load(0))
       <span>{{ total ? cursor+1 : 0 }}–{{ cursor+rows.length }} / {{ total }}</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <p v-for="task in rows" :key="task.id" class="location">
+    <div v-for="task in rows" :key="task.id" class="location">
       {{ task.kind || '' }} {{ task.id }} · {{ task.status }} {{ task.error_code }}
       <el-button v-if="canRetry && task.status==='failed'" @click="emit('retry',task.id)">重试本任务</el-button>
-    </p>
+      <details v-if="task.validation_errors?.length">
+        <summary>查看校验问题（{{task.validation_errors.length}}）</summary>
+        <div v-for="(issue, i) in task.validation_errors" :key="i">
+          <code>{{issue.path}}</code> · {{ issue.type === 'assumptions_required' ? '缺少推断前提或未知原因' : issue.type }}
+        </div>
+      </details>
+    </div>
   </section>
 </template>

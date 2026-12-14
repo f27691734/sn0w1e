@@ -82,6 +82,7 @@ class SessionState(Contract):
     iterations: int = Field(default=0, ge=0)
     tools_used: int = Field(default=0, ge=0)
     format_correction_used: bool = False
+    schema_correction_used: bool = False
     pending_correction: Literal["json_invalid", "tool_batch_limit", "schema_format"] | None = None
     correction_fields: tuple[str, ...] = ()
     repeated_calls: dict[str, int] = Field(default_factory=dict)

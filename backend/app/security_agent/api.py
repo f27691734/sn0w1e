@@ -492,7 +492,7 @@ def retry_threat_task(operation_id:UUID,task_id:UUID,session=Depends(get_session
     if task is None:raise HTTPException(404,'Task not found in this operation.')
     if task.status!='failed':raise HTTPException(409,'Only a failed task may be retried.')
     previous=task.session_id
-    threat.task_update(task,status='pending',session_id=uuid4(),result=None,error_code=None,
+    threat.task_update(task,status='pending',session_id=uuid4(),result=None,error_code=None,validation_errors=(),
         delivered_evidence_ids=(),delivered_interface_ids=(),delivered_context_indexes=(),context_read=False)
     threat.update(task_checkpoint={})
     threat.save();threat.work.status='pending'

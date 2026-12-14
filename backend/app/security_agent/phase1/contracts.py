@@ -17,7 +17,13 @@ class GroundedAssessment(Contract):
     value: str = Field(min_length=1, max_length=500)
     basis: Literal['observed', 'inferred', 'unknown']
     confidence: float | None = Field(default=None,ge=0,le=1)
-    source_reference_ids: tuple[UUID, ...] = ()
+    source_reference_ids: tuple[UUID, ...] = Field(
+        default=(), description="basis 为 observed 或 inferred 时至少需要一条已交付的来源引用。")
+    model_config = {"json_schema_extra": {
+        "if": {"properties": {"basis": {"enum": ["observed", "inferred"]}}},
+        "then": {"required": ["source_reference_ids"], "properties": {
+            "source_reference_ids": {"minItems": 1}}}
+    }}
 
     @model_validator(mode='after')
     def basis_required(self):

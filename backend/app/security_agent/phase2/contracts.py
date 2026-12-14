@@ -1,6 +1,7 @@
 from typing import Literal
 from uuid import UUID
 from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
 from ..schemas.common import Contract
 from ..evidence.contracts import DocumentRef, MetadataEvidence
 
@@ -9,12 +10,22 @@ class Statement(Contract):
     text: str = Field(min_length=1, max_length=800)
     basis: Literal["declared", "inferred", "unknown"]
     evidence_ids: tuple[UUID, ...] = Field(min_length=1, max_length=20)
-    assumptions: tuple[str, ...] = Field(default=(), max_length=20)
+    assumptions: tuple[str, ...] = Field(
+        default=(), max_length=20,
+        description="basis 为 inferred 或 unknown 时必填，至少一项非空说明。declared 可省略。",
+    )
+
+    model_config = {"json_schema_extra": {
+        "if": {"properties": {"basis": {"enum": ["inferred", "unknown"]}}},
+        "then": {"required": ["assumptions"], "properties": {
+            "assumptions": {"minItems": 1, "contains": {"type": "string", "pattern": r"\S"}}
+        }},
+    }}
 
     @model_validator(mode="after")
     def explicit_inference(self):
-        if self.basis != "declared" and not self.assumptions:
-            raise ValueError("Inference/unknown must explain assumptions.")
+        if self.basis != "declared" and not any(note.strip() for note in self.assumptions):
+            raise PydanticCustomError("assumptions_required", "Inference/unknown must explain assumptions.")
         return self
 
 
@@ -152,6 +163,7 @@ class ThreatTask(Contract):
     interface_ids: tuple[UUID, ...] = Field(min_length=1, max_length=20)
     status: Literal["pending", "running", "complete", "failed"] = "pending"
     result: SurfaceBatchResult | None = None
+    validation_errors: tuple[dict[str, str], ...] = ()
     delivered_evidence_ids: tuple[UUID, ...] = ()
     delivered_interface_ids: tuple[UUID, ...] = ()
     context_read: bool = False

@@ -9,6 +9,7 @@ from app.strict_json import InvalidJSON, decode_json
 
 from ..core.config import LARGE_INPUT_BYTES
 from ..core.paging import schema_for_model
+from ..core.validation import diagnostics
 from ..core.errors import AgentError, ExecutionStopped, LeaseLost
 from ..schemas.common import Phase, ResultStatus, ToolResult
 from .permissions import ToolContext
@@ -30,6 +31,7 @@ class ToolSpec:
 class ToolRegistry:
     def __init__(self):
         self._tools = {}
+        self.last_diagnostic = None
         self.prepare_result = lambda result: result
         self.on_disclosed = lambda result: None
 
@@ -49,6 +51,7 @@ class ToolRegistry:
             "output_schema": item.output_schema.model_json_schema()} for item in self._tools.values() if Phase(phase) in item.phases]
 
     def execute(self, operation, phase, call_id, name, arguments):
+        self.last_diagnostic = None
         def rejected(code, status=ResultStatus.denied, limitations=()):
             return ToolResult(tool_id=name, call_id=call_id, status=status, error_code=code,limitations=limitations)
         spec = self._tools.get(name)
@@ -71,7 +74,11 @@ class ToolRegistry:
         except InvalidJSON as exc:
             return rejected("tool_input_invalid", limitations=(str(exc),))
         except ValidationError as exc:
-            issues=tuple('.'.join(map(str,error['loc']))+': '+error['type'] for error in exc.errors(include_input=False,include_url=False)[:8])
+            fields, summary, _ = diagnostics(exc, spec.input_schema)
+            self.last_diagnostic = {**summary, "issues": list(fields)}
+            issues = tuple(item["path"] + ": " + item["type"] for item in fields[:16])
+            if summary["primary"] > len(issues):
+                issues += (f"还有 {summary['primary'] - len(issues)} 个字段问题未展示。",)
             if name == "submit_project_profile" and any(i.startswith(("frameworks.", "build_systems.")) for i in issues):
                 issues += ("每项必须有非空 value 和 basis。observed 或 inferred 还要附已交付的 source_reference_ids。",)
             return rejected("tool_input_invalid",limitations=issues)
@@ -89,6 +96,8 @@ class ToolRegistry:
         except (ExecutionStopped, LeaseLost, SoftTimeLimitExceeded, SQLAlchemyError, OSError):
             raise
         except AgentError as exc:
+            if getattr(exc, "validation_errors", ()):
+                self.last_diagnostic = {"issues": list(exc.validation_errors)}
             return rejected(exc.code, ResultStatus.failed, exc.tool_guidance)
         except Exception:
             return rejected("tool_execution_failed", ResultStatus.failed)

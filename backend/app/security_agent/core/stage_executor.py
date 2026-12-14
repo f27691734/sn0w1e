@@ -280,8 +280,10 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     if state.pending_correction == "tool_batch_limit" else
                     "上次输出不是完整 JSON，未被接受。请遵守原协议，只返回一个完整 JSON 对象，不加说明。")
             if state.pending_correction == "schema_format":
-                text = ("请按照 submission_schema 修正以下字段的类型或缺失问题：" +
-                        "、".join(state.correction_fields) + "。不得编造内容或改变任务身份。")
+                text = ("请按照 submission_schema 修正以下字段问题：" +
+                        "、".join(state.correction_fields) + "。提交完整对象，不能编造内容、引用或改变任务身份。")
+                if any(x.endswith("/assumptions_required") for x in state.correction_fields):
+                    text += "所有层级中 inferred 和 unknown 均须在 assumptions 中说明真实前提或未知原因。不得改为 declared 绕过检查。"
             hint = {"role": "user", "content": text + ("\n" + hint["content"] if hint else "")}
         if hint:
             messages.append(hint)
@@ -293,6 +295,8 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             if state.pending_correction:
                 hint = {"role": "user", "content": text}
                 messages.append(hint)
+                if measure(messages, definitions) > self.policy.context_bytes:
+                    hint["content"] = "请按 submission_schema 重新提交完整 JSON，不编造内容。重点检查：" + "、".join(state.correction_fields[:2])
         history = messages[:-1] if hint else messages
         started = time.monotonic()
         try:
@@ -325,13 +329,17 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
     def schedule_correction(self, state, history, error, *, iteration):
         # A distinct graph interrupt commits budget consumption before the next
         # worker turn. Do not replay unvalidated text or partial tool requests.
-        if (state.format_correction_used or iteration >= self.policy.max_iterations
+        schema_retry = error.correction == "schema_format"
+        used = state.schema_correction_used if schema_retry else state.format_correction_used
+        if (used or iteration >= self.policy.max_iterations
                 or self.operation.model_attempts + 1 >= self.policy.max_model_attempts):
             raise error from None
         reason = error.correction
         corrected = SessionState.model_validate({
             **state.model_dump(), "messages": history, "iterations": iteration,
-            "pending_correction": reason, "format_correction_used": True,
+            "pending_correction": reason,
+            "format_correction_used": state.format_correction_used or not schema_retry,
+            "schema_correction_used": state.schema_correction_used or schema_retry,
             "correction_fields": tuple(item["path"] + "/" + item["type"]
                                        for item in getattr(error, "validation_errors", ())),
         })
@@ -342,6 +350,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         state = SessionState.model_validate(channels["session"])
         self.observe("format_correction_scheduled", {
             "reason": state.pending_correction, "iteration": state.iterations,
+            "fields": list(state.correction_fields),
             "limit": 1, "budgets_reset": False,
         })
         return {"model_output": {}}
@@ -418,6 +427,8 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     "delivery_status": delivered.status.value,
                     "error_code": result.error_code,
                     **public_input_diagnostic(result, arguments),
+                    **({"validation": self.tools.last_diagnostic}
+                       if getattr(self.tools, "last_diagnostic", None) else {}),
                     "delivery_limit": delivered.data.get("delivery_limit") if delivered is not result else None,
                     "elapsed_ms": round((time.monotonic() - started) * 1000),
                 },

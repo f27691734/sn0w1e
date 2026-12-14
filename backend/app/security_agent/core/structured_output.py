@@ -11,19 +11,13 @@ from ..schemas.common import StageSubmission
 from ..schemas.json_payload import json_payload, remove_trailing_commas
 from ..schemas.submission_envelope import status_submission
 from .errors import AgentError
+from .validation import diagnostics
 
 _TASK_ERRORS = {
     1: "recon_task_output_invalid",
     2: "threat_task_output_invalid",
     3: "audit_task_output_invalid",
 }
-
-
-def _schema_issues(exc, schema):
-    # Unknown JSON keys themselves may contain private text.
-    for item in exc.errors(include_input=False, include_url=False)[:8]:
-        field = next(iter(item["loc"]), None)
-        yield {"path": field if field in schema.model_fields else "submission", "type": item["type"]}
 
 
 def validate_output(raw, state, simulation, task_schema, task_context, expected, observe):
@@ -78,9 +72,12 @@ def validate_output(raw, state, simulation, task_schema, task_context, expected,
             return schema.model_validate({**value, **scope})
         result = schema.model_validate_json(payload)
     except ValidationError as exc:
-        issues = tuple(_schema_issues(exc, schema))
-        recoverable = all(e["type"] in {"missing", "list_type", "tuple_type", "string_type"}
-                          for e in exc.errors(include_input=False, include_url=False))
+        issues, summary, recoverable = diagnostics(exc, schema)
+        observe("output_validation_failed", {
+            "error_code": error_code, "schema": schema.__name__,
+            "response_bytes": len(raw.encode()), "issues": list(issues), **summary,
+            **({"task_id": str(task_context["task_id"])} if task_context else {}),
+        })
         reject(issues, correction="schema_format" if recoverable else None)
     # A short path list may omit read-only files. Only expand a strict subset
     # after every frozen path has an actual draft. Validation is still mandatory.

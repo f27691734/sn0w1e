@@ -75,7 +75,8 @@ def turn(state, work, workspace, tools, model, loader, reserve, active, buffer):
             if "budget_exhausted" in exc.code:
                 outcome, error = "paused", exc.code
             else:
-                threat.task_update(task, status="failed", error_code=exc.code)
+                threat.task_update(task, status="failed", error_code=exc.code,
+                                   validation_errors=getattr(exc, "validation_errors", ()))
                 threat.update(task_checkpoint={})
                 buffer.observe(
                     "threat_task_failed",
@@ -83,7 +84,8 @@ def turn(state, work, workspace, tools, model, loader, reserve, active, buffer):
                         "task_id": str(task.id),
                         "error_code": exc.code,
                         "validation_errors": getattr(exc, "validation_errors", ()),
-                        "other_tasks_continue": True,
+                        "same_error_tasks": sum(t.error_code == exc.code for t in threat.state.tasks),
+                        "other_tasks_continue": threat.active_task() is not None,
                     },
                 )
     elif threat.state.context and any(
