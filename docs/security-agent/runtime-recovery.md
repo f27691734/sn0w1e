@@ -12,6 +12,9 @@
 | `truncated` | 查看 `execution_status` 和 `delivery_limit`。前者记录工具执行结果，后者区分单条结果过大和本轮剩余空间不足。截断不会授予新增证据，写操作先核对持久化状态。 |
 | `model_context_budget_exhausted` | 客户端在发出模型请求前拒绝了超限上下文。新事件记录各项字节数及 `sent=false`。延长读取等待时间没有帮助。 |
 | `model_request_failed` | 查看最近一次模型调用诊断。读取超时、HTTP 错误、流中断和响应异常需要分别处理。 |
+| `artifact_section_missing` | 查看错误中的路径和章节名称。标题必须是独立的 Markdown 二级标题，如 `## Facts`。单独缺少该章节的项目画像可由结构化事实补写，事件 `profile_facts_rendered` 记录修订号，最终以 `artifact_manifest_validated` 为准。 |
+| `artifact_reference_syntax_invalid` | 来源需要完整的 Markdown 链接，例如 `[说明](source://UUID)`。只能引用本次已交付的真实来源，裸地址无法通过校验。 |
+| `repeated_tool_budget_exhausted` | 在 `tool_repeated` 事件查看工具名、次数与上限。待修文档的 `read_artifact` 按轮次、版本和分页参数计数。其他工具及会话总预算维持原限制。 |
 | `stage_submission_invalid` | 检查提交清单的字段和错误类型。即使已写入 5/5 份草稿，也需要通过独立文档校验。页面如果显示“重试阶段提交”，可从已提交的检查点继续。 |
 | `model_action_invalid` 或 `model_response_invalid` | 检查 JSON Actions 协议、接口格式和事件原因。HTTP 200 只说明收到了成功状态码。 |
 | `tool_batch_limit` | 单条模型响应中的工具请求超过 16 个。该批不执行。这个上限与 Worker 并发数无关。 |

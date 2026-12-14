@@ -21,6 +21,7 @@ const names: Record<string, string> = {
   format_correction_scheduled: '已安排一次格式纠正', stage_submission_rejected: '提交清单未通过校验',
   stage_submission_normalized: '提交清单格式已规范化', lease_expired: '后台任务租约已过期',
   artifact_validation_requested: '开始校验阶段文档', artifact_manifest_validated: '阶段文档已通过校验',
+  profile_facts_rendered: '已从结构化项目画像补写 Facts，等待文档校验',
   recon_synthesis_retry_requested: '已提交主会话重试', synthesis_retry_requested: '已提交主会话重试',
   trace_rotated: '更新对话留存', human_decision: '人工审核', operation_owner:'项目归属',
   model_transport: '响应计量', tool_repeated: '工具参数重复', model_retry: '模型请求重试',

@@ -173,6 +173,18 @@ class ReconWorkspace:
         self.update(inventory_pages=tuple(sorted(pages|{cursor})),inventory_artifact_id=UUID(row.id))
         return row,receipt,end if end<len(files) else None
 
+    def validate_documents(self, submission, observe):
+        from .profile_document import render_missing_facts
+
+        self.validate_completion()
+        try:
+            return self.artifacts.validate_submission(submission)
+        except ArtifactContractError as error:
+            if not render_missing_facts(self.artifacts, self.state.profile, error.errors, observe):
+                raise
+        # The appended revision must pass the same complete gate as a model draft.
+        return self.artifacts.validate_submission(submission)
+
     def validate_completion(self):
         issues=[]
         def issue(code,path='stages/phase-1/project-profile.md'):issues.append(ValidationIssue(path=path,code=code))

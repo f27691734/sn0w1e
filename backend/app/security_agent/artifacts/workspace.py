@@ -8,7 +8,7 @@ from .contract_loader import contract
 from .contracts import ArtifactContractError, ArtifactExecution, SourceReceipt, ValidationIssue
 from .manifest import StageCompletionGate, publish
 from .references import ReferenceResolver, digest_data
-from .repair import plan_repair
+from .repair import plan_repair, section_hint
 from .validator import ArtifactValidator
 from .writer import ArtifactWriter
 
@@ -86,6 +86,27 @@ class ArtifactWorkspace:
 
     def writer(self):
         return ArtifactWriter(self.session, self.store, self.operation, self.work, self.contract, self.execution)
+
+    def repair_read_scope(self, path):
+        """Only an outstanding, writable document has a repair-local read budget."""
+        if not self.execution.repair_count or path not in (self.execution.writable_paths or ()):
+            return None
+        row = self.writer().latest(path)
+        if row and row.status in {"invalid", "draft"}:
+            return str(self.execution.attempt_id), row.id
+        return None
+
+    def repair_hint(self):
+        # Recompute against the current immutable revision, including after restart.
+        for requirement in self.contract.required_artifacts:
+            if requirement.path not in (self.execution.writable_paths or ()):
+                continue
+            row = self.writer().latest(requirement.path)
+            if row and row.status == "invalid":
+                hint = section_hint(requirement, row)
+                if hint:
+                    return {"role": "user", "content": hint}
+        return None
 
     def read_upstream(self, identifier):
         key = str(identifier)

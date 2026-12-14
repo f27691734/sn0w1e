@@ -139,8 +139,9 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
             if result.submission and workspace:
                 try:
                     if recon:
-                        recon.validate_completion()
-                    manifest = workspace.validate_submission(result.submission)
+                        manifest = recon.validate_documents(result.submission, buffer.observe)
+                    else:
+                        manifest = workspace.validate_submission(result.submission)
                     outcome, manifest_id = "phase_1_completed" if recon else "artifacts_validated", manifest.id
                     if recon:
                         recon.update(phase_completed=True)

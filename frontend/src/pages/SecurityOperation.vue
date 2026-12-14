@@ -17,7 +17,7 @@ interface ContextUsage {
   total_bytes:number; budget_bytes:number; remaining_bytes:number
 }
 interface Activity { kind:string; created_at:string; elapsed_ms?:number; chunks?:number; content_chars?:number; tool_calls?:number }
-const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean;submission_failure?:{issues:{field:string;type:string}[]}|null; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{status:string;artifact_errors:unknown[];recoveries?:number}}>()
+const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean;submission_failure?:{issues:{field:string;type:string}[]}|null; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{status:string;artifact_errors:{path:string;code:string;section?:string|null}[];recoveries?:number}}>()
 const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const revision = ref(0)
 const tasksRevision = ref(0)
@@ -215,6 +215,13 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     <p v-if="detail.state.phase===2 && detail.threat_tasks.complete===detail.threat_tasks.total && detail.threat_tasks.total>0 && detail.state.status!=='phase_2_completed'">接口子任务已全部通过。阶段完成还需汇总威胁模型并校验产物。</p>
     <p class="subtitle">信息收集 → 威胁面分析 → 代码调查。候选、未解析路径和覆盖缺口分别保留；覆盖完成不代表没有漏洞，最终裁决属于人工。</p>
     <el-alert v-if="detail.state.error_code" :title="operationError(detail.state.error_code)" type="warning" :closable="false" />
+    <div v-if="detail.state.error_code==='artifact_contract_failed'">
+      <p v-for="issue in detail.work.artifact_errors.filter(item => item.code==='artifact_section_missing')" :key="issue.path + issue.section">
+        上次校验在 <code>{{ issue.path }}</code> 中未识别到二级标题 <code>## {{ issue.section }}</code>。
+      </p>
+      <p v-if="detail.work.artifact_errors.some(item => item.code==='artifact_reference_syntax_invalid')">来源引用的 Markdown 格式有误。展开产物校验错误可查看受影响的文件。</p>
+      <p v-if="detail.work.artifact_errors.some(item => item.code==='repeated_tool_budget_exhausted')">相同工具请求超过次数限制，文档修复已暂停。可在执行事件中查看重复调用的工具。</p>
+    </div>
     <div class="actions">
       <el-button v-if="writable && detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">{{ detail.state.error_code==='stage_submission_invalid' ? '重试阶段提交（保留草稿和子任务）' : '重试主汇总调用（保留子任务）' }}</el-button>
       <el-button v-if="writable && detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>

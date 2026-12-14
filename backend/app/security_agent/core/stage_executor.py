@@ -10,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from app.strict_json import decode_json
 
 from ..schemas.common import StageSubmission
+from ..tools.artifact_tools import ArtifactPath
 from .structured_output import validate_output
 from .checkpoint import SessionCheckpointer
 from .context_manager import bounded_result, reduce_history, wire_size
@@ -89,7 +90,8 @@ Python提供受限声明元数据，LLM负责项目类型、框架、组件职�
             else:
                 context += """当前为Phase 1主汇总会话。先读get_recon_summary，再分页读完get_recon_task_results。
 调用submit_project_profile保存结构化画像，之后写四份分析Markdown；file-inventory.md必须调用append_file_inventory分页写入全部资产。
-Markdown正文使用简体中文，二级章节名称保持契约英文。引用已交付source://UUID，元数据头由Python生成。
+Markdown正文使用简体中文。逐项使用契约英文二级标题，例如单独一行 ## Facts，正文另起一行。元数据头由Python生成。
+每份文档必须使用完整 Markdown 链接 [说明](source://UUID)，UUID 逐字使用已交付的 source_reference_ids。禁止裸写来源地址。
 所有必需文件都存在后提交StageSubmission；程序校验失败时只修复失败项，不能替换程序资产清单。
 """
         if int(op.phase) == 2:
@@ -199,14 +201,20 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
 
     def expected_submission(self, state):
         # Use the frozen contract and persisted drafts, never model-provided paths.
-        if not self.workspace or self.output_schema or self.workspace.execution.repair_count:
+        if not self.workspace or self.output_schema:
             return None
         if int(state.phase) == 1 and not self.workspace.work.recon_state.get("profile"):
             return None
         paths = [item.path for item in self.workspace.contract.required_artifacts]
         writer = self.workspace.writer()
-        if not all(writer.latest(path) is not None for path in paths):
-            return None
+        for path in paths:
+            row = writer.latest(path)
+            if row is None:
+                return None
+            if self.workspace.execution.repair_count:
+                writable = path in (self.workspace.execution.writable_paths or ())
+                if row.status != ("draft" if writable else "validated"):
+                    return None
         return StageSubmission(
             operation_id=state.operation_id, session_id=state.session_id,
             phase=state.phase, simulation=self.operation.identity.simulation,
@@ -236,6 +244,8 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         measure = getattr(self.model, "measure", wire_size)
         # Also applies when resuming an oversized checkpoint from older releases.
         hint = self.submission_hint(state)
+        if not hint and self.workspace and not self.output_schema and self.workspace.execution.repair_count:
+            hint = self.workspace.repair_hint()
         if state.pending_correction:
             text = ("上一批工具请求数量超限，整批未执行。请拆成小批，本轮只请求一个工具。"
                     if state.pending_correction == "tool_batch_limit" else
@@ -318,9 +328,17 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         for call in calls:
             name, arguments = call["function"]["name"], call["function"]["arguments"]
             try:
-                canonical = json.dumps(
-                    decode_json(arguments), sort_keys=True, ensure_ascii=False
-                )
+                data = decode_json(arguments)
+                if name == "read_artifact" and self.workspace and self.workspace.execution.repair_count:
+                    try:
+                        page = ArtifactPath.model_validate(data)
+                    except ValueError:
+                        pass  # Keep canonical counting for invalid requests. The tool will reject them.
+                    else:
+                        scope = self.workspace.repair_read_scope(page.path)
+                        if scope:
+                            data = [*scope, page.model_dump()]
+                canonical = json.dumps(data, sort_keys=True, ensure_ascii=False)
             except ValueError:
                 canonical = arguments
             signature = hashlib.sha256((name + ":" + canonical).encode()).hexdigest()

@@ -57,6 +57,14 @@ try {
         entry(7, 'format_correction_scheduled', {reason:'json_invalid',limit:1}),
       ], next_before:null};
     } else if (url.pathname.endsWith('/artifacts')) data = { entries: [] };
+    else if (mode === 'repair' && !retried) data = {
+      profile_saved:true,
+      state:{phase:1,status:'paused',error_code:'artifact_contract_failed',identity:{model:'fixture',simulation:true},
+        request:{execution_kind:'full_audit',policy:{trace_enabled:true}}},
+      work:{status:'paused',artifact_errors:[{path:'stages/phase-1/project-profile.md',code:'artifact_section_missing',section:'Facts'},
+        {path:'stages/phase-1',code:'repeated_tool_budget_exhausted'}]},
+      recon_tasks:{complete:11,total:11,failed:0},threat_tasks:{complete:0,total:0,failed:0}
+    };
     else if (mode === 'submission') data = {
       can_retry_synthesis:true, profile_saved:true, submission_failure:{issues:[{field:'submission',type:'json_invalid'}]},
       state:{phase:1,status:'failed',error_code:'stage_submission_invalid',identity:{model:'fixture',simulation:true},
@@ -157,8 +165,14 @@ try {
   await page.getByText('submission · json_invalid',{exact:true}).waitFor();
   await page.getByRole('button',{name:'重试阶段提交（保留草稿和子任务）',exact:true}).waitFor();
   assert.equal(await page.getByText(/最近模型调用诊断/).count(), 0);
+  mode='repair'; retried=false;
+  await page.reload();
+  await page.getByText('## Facts',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'继续',exact:true}).count(),0);
+  await page.getByText(/相同工具请求超过次数限制/).waitFor();
+  await page.getByText('stages/phase-1/project-profile.md',{exact:true}).waitFor();
   assert.deepEqual(errors, []);
-  console.log('PASS: event filtering, draft retry, request/response/tool labels, nested and global collapse, both close controls, pagination, HTTP/mock/error/partial/empty states, late replies, text escaping and mobile layout.');
+  console.log('PASS: document repair, event filtering, draft retry, request/response/tool labels, nested and global collapse, both close controls, pagination, HTTP/mock/error/partial/empty states, late replies, text escaping and mobile layout.');
 } finally {
   await browser.close();
   await new Promise(done => server.close(done));
