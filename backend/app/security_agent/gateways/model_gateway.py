@@ -19,7 +19,7 @@ from app.llm.config import settings
 from ..core.errors import AgentError
 from ..core.context_manager import encoded_size, wire_size
 from ..schemas.common import Contract, ModelIdentity
-from ..schemas.json_payload import json_payload
+from ..schemas.json_payload import json_payload, remove_trailing_commas
 from .model_diagnostics import response_summary, failure_summary, trace_response, usage_summary
 
 
@@ -188,7 +188,13 @@ class ModelGateway:
                 raise AgentError("model_response_invalid") from None
             if self.tool_protocol == "json_actions":
                 try:
-                    action = Action.model_validate(decode_json(json_payload(result.content or "")))
+                    payload = json_payload(result.content or "")
+                    cleaned = remove_trailing_commas(payload)
+                    action = Action.model_validate(decode_json(cleaned))
+                    if cleaned != payload:
+                        if action.action != "submit_artifacts":
+                            raise InvalidJSON("json_invalid")
+                        observe("output_format_normalized", {"format": "trailing_separator"})
                     if result.tool_calls:
                         raise ValueError()
                     if action.action == "tools":

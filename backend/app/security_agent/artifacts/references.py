@@ -21,7 +21,10 @@ class ReferenceResolver:
         self.evidence_verifier = evidence_verifier
 
     def resolve(self, kind, identifier):
-        key = str(UUID(str(identifier)))
+        try:
+            key = str(UUID(str(identifier)))
+        except ValueError:
+            raise AgentError("artifact_reference_syntax_invalid") from None
         if kind == "source":
             receipt = self.execution.receipts.get(key)
             if (receipt is None or receipt.id not in self.execution.disclosed_sources
@@ -48,9 +51,9 @@ class ReferenceResolver:
 
     def check(self, visible):
         resolved = []
-        for kind, identifier in REFERENCE.findall(visible):
+        for kind, identifier in dict.fromkeys(REFERENCE.findall(visible)):
             resolved.append(self.resolve(kind, identifier))
-        if re.search(r"(?:source|artifact|evidence)://", REFERENCE.sub("", visible)):
+        if re.search(r"(?:source|artifact|evidence)://", REFERENCE.sub("", visible), re.I):
             raise AgentError("artifact_reference_syntax_invalid")
         known_paths = set()
         for item in resolved:
@@ -70,6 +73,8 @@ class ReferenceResolver:
         if CODE_PATH.search(remaining):
             raise AgentError("artifact_code_path_unverified")
         for match in LOCATION.finditer(visible):
+            if max(len(match["line"]), len(match["end"] or "")) > 12:
+                raise AgentError("artifact_code_location_unverified")
             path, low, high = match["path"], int(match["line"]), int(match["end"] or match["line"])
             locations = [location for item in resolved for location in item["locations"]]
             if high < low or not any(location["path"] == path and location["start_line"] <= low <= high <= location["end_line"] for location in locations):

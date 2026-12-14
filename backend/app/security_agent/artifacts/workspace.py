@@ -128,14 +128,19 @@ class ArtifactWorkspace:
 
     def validate_submission(self, submission):
         requirements = {item.path: item for item in self.contract.required_artifacts}
+        op = self.operation
+        if (submission.operation_id, submission.session_id, submission.phase, submission.simulation) != (
+                op.operation_id, op.session_id, op.phase, op.identity.simulation):
+            raise AgentError("artifact_submission_scope_invalid")
         issues, records = [], []
         submitted = set(submission.artifact_paths)
         if self.contract.completion.require_upstream_artifacts:
             unread = set(self.upstream) - set(map(str, self.execution.disclosed_upstream))
             for identifier in sorted(unread):
                 issues.append(ValidationIssue(path=next(iter(requirements)), code="artifact_upstream_not_read", reference=identifier))
-        for path in submitted - requirements.keys():
-            issues.append(ValidationIssue(path=path, code="artifact_not_in_contract"))
+        if submitted - requirements.keys():
+            # Do not persist an untrusted model path in public events or repair prompts.
+            issues.append(ValidationIssue(path="submission", code="artifact_not_in_contract"))
         resolver = ReferenceResolver(self.operation, self.execution, self.upstream, self.evidence_verifier)
         validator = ArtifactValidator(self.store, self.operation, resolver)
         for path, requirement in requirements.items():
@@ -144,6 +149,10 @@ class ArtifactWorkspace:
                 issues.append(ValidationIssue(path=path, code="artifact_missing"))
                 continue
             errors, refs = validator.validate(row, requirement)
+            if any(issue.code == "artifact_metadata_or_integrity_invalid" for issue in errors):
+                raise AgentError("artifact_metadata_or_integrity_invalid")
+            if refs and self.contract.completion.require_source_references and not any(ref.startswith("source:") for ref in refs):
+                errors = (*errors, ValidationIssue(path=path, code="artifact_source_reference_required"))
             if self.contract.completion.require_evidence_references and not any(ref.startswith("evidence:") for ref in refs):
                 errors = (*errors, ValidationIssue(path=path, code="artifact_evidence_reference_required"))
             if self.contract.completion.require_upstream_artifacts and not any(ref.startswith("artifact:") for ref in refs):
@@ -168,9 +177,26 @@ class ArtifactWorkspace:
         self.update(manifest_id=manifest.id, issues=(), writable_paths=())
         return manifest
 
-    def repair(self, error):
+    def repair(self, error, observe=None):
         issues = tuple(ValidationIssue.model_validate(item) for item in error.errors)
-        self.execution, prompt = plan_repair(self.execution, issues, [item.path for item in self.contract.required_artifacts])
+        inventory = []
+        writer = self.writer()
+        for requirement in self.contract.required_artifacts:
+            row = writer.latest(requirement.path)
+            item = {"path": requirement.path, "status": row.status if row else "missing"}
+            if row and row.status != "validated":
+                item.update(revision=row.revision, content_hash=row.content_hash)
+            inventory.append(item)
+        self.execution, prompt, repeated = plan_repair(self.execution, issues, inventory)
+        if observe:
+            observe("artifact_contract_rejected", {
+                "errors": error.errors, "repair_count": self.execution.repair_count,
+                "blocked": self.execution.blocked, "same_issues": repeated,
+                "writable_paths": list(self.execution.writable_paths),
+                "missing_paths": [i["path"] for i in inventory if i["status"] == "missing"],
+                "validated_paths": [i["path"] for i in inventory if i["status"] == "validated"],
+                "revisions": {i["path"]: i["revision"] for i in inventory if "revision" in i},
+            })
         return prompt
 
     def save(self):

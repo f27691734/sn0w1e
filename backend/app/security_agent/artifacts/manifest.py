@@ -1,4 +1,6 @@
-from uuid import UUID, uuid4
+from uuid import uuid4
+
+from yaml import YAMLError
 
 from sqlalchemy import select
 
@@ -24,6 +26,7 @@ def publish(session, store, operation, work, execution, records):
         snapshot_id=operation.snapshot_id, phase=operation.phase, simulation=operation.identity.simulation,
         contract_hash=execution.contract_hash, entries=entries, created_at=now(), upstream_manifest_ids=execution.upstream_manifest_ids)
     digest = store.bundle(manifest, records)
+    store.verify_bundle(manifest, digest)
     session.add(ManifestRecord(id=str(manifest.id), operation_id=str(operation.operation_id), work_id=work.id,
         phase=int(operation.phase), manifest=manifest.model_dump(mode="json"), content_hash=digest))
     session.flush()
@@ -40,29 +43,38 @@ class StageCompletionGate:
         record = self.session.get(ManifestRecord, str(identifier))
         if record is None or record.operation_id != str(operation.operation_id):
             raise AgentError("artifact_manifest_not_authorized")
-        manifest = ArtifactManifest.model_validate(record.manifest)
+        try:
+            manifest = ArtifactManifest.model_validate(record.manifest)
+        except ValueError:
+            raise AgentError("artifact_manifest_contract_invalid") from None
         specification, digest = contract(self.loader, manifest.phase)
         if (manifest.contract_hash != digest or {entry.path for entry in manifest.entries}
                 != {item.path for item in specification.required_artifacts}):
             raise AgentError("artifact_manifest_contract_invalid")
         work = self.session.get(WorkItem, record.work_id)
-        if (manifest.operation_id != operation.operation_id or manifest.snapshot_id != operation.snapshot_id
+        if (str(manifest.id) != record.id or manifest.operation_id != operation.operation_id or manifest.snapshot_id != operation.snapshot_id
                 or manifest.simulation != operation.identity.simulation
                 or record.phase != int(manifest.phase) or work is None or work.operation_id != record.operation_id
+                or (work.artifact_state or {}).get("manifest_id") != record.id
                 or work.session_id != str(manifest.session_id) or work.phase != int(manifest.phase)
                 or consumer_phase is not None and manifest.phase >= consumer_phase):
             raise AgentError("artifact_manifest_scope_invalid")
         self.store.verify_bundle(manifest, record.content_hash)
         for entry in manifest.entries:
             artifact = self.session.get(ArtifactRecord, str(entry.artifact_id))
-            if (artifact is None or artifact.status != "validated" or artifact.content_hash != entry.content_hash
+            if (artifact is None or artifact.work_id != work.id or artifact.status != "validated" or artifact.content_hash != entry.content_hash
                     or artifact.operation_id != record.operation_id or artifact.phase != int(manifest.phase)
                     or artifact.path != entry.path or artifact.metadata_json.get("snapshot_id") != str(operation.snapshot_id)):
                 raise AgentError("artifact_manifest_entry_invalid")
-            metadata, _ = parse_document(self.store.read(artifact))
+            try:
+                metadata, body = parse_document(self.store.read(artifact))
+            except (ValueError, YAMLError, RecursionError):
+                raise AgentError("artifact_manifest_metadata_invalid") from None
             if (metadata.model_dump(mode="json") != artifact.metadata_json or metadata.artifact_id != entry.artifact_id
                     or metadata.snapshot_id != manifest.snapshot_id or metadata.operation_id != manifest.operation_id
                     or metadata.phase != manifest.phase or metadata.session_id != manifest.session_id
-                    or metadata.simulation != manifest.simulation):
+                    or metadata.simulation != manifest.simulation or not body.strip()
+                    or metadata.attempt_id != entry.attempt_id or metadata.model_version != entry.model_version
+                    or metadata.created_at != entry.created_at):
                 raise AgentError("artifact_manifest_metadata_invalid")
         return manifest

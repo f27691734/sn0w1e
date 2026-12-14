@@ -19,23 +19,47 @@ def parse_document(raw):
     return metadata, text[ending + 5:]
 
 
-def sections(body):
-    # Headings in code fences and HTML comments cannot satisfy a contract.
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
-    result, current, fence, visible = {}, None, None, []
-    for line in body.splitlines():
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        if marker:
-            token = marker.group(1)
-            if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
+HEADING = re.compile(r"##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def visible_lines(body, *, partial=False):
+    """One visibility policy for previews, repairs, and the final parser."""
+    fence = None
+    comment = False
+    for index, line in enumerate(body.split("\n")):
+        marker = None if comment else _FENCE.match(line)
+        if fence:
+            if (marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence)
+                    and not line[marker.end():].strip()):
                 fence = None
             continue
-        if fence:
+        if marker:
+            fence = marker[1]
             continue
+        if comment or "<!--" in line:
+            visible = []
+            start = 0
+            for match in re.finditer(r"<!--|-->", line):
+                if comment and match[0] == "-->":
+                    comment = False
+                    start = match.end()
+                elif not comment and match[0] == "<!--":
+                    visible.append(line[start:match.start()])
+                    comment = True
+            if not comment:
+                visible.append(line[start:])
+            line = " ".join(visible)
+        yield index, line
+    if not partial and (fence or comment):
+        raise ValueError("Unclosed code fence or comment")
+
+
+def sections(body):
+    result, current, visible = {}, None, []
+    for _, line in visible_lines(body):
         visible.append(line)
-        heading = re.fullmatch(r"##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*", line)
+        heading = HEADING.fullmatch(line)
         if heading:
             current = heading.group(1).strip()
             if current in result:
@@ -43,8 +67,6 @@ def sections(body):
             result[current] = []
         elif current:
             result[current].append(line)
-    if fence:
-        raise ValueError("Unclosed code fence")
     return {key: "\n".join(value) for key, value in result.items()}, "\n".join(visible)
 
 
@@ -79,7 +101,9 @@ class ArtifactValidator:
         try:
             raw = self.store.read(record)
             metadata, body = parse_document(raw)
-            if (metadata.model_dump(mode="json") != record.metadata_json or metadata.operation_id != self.operation.operation_id
+            if (metadata.model_dump(mode="json") != record.metadata_json
+                    or str(metadata.artifact_id) != record.id or record.path != requirement.path
+                    or metadata.operation_id != self.operation.operation_id
                     or metadata.snapshot_id != self.operation.snapshot_id or metadata.phase != self.operation.phase
                     or metadata.session_id != self.operation.session_id or metadata.simulation != self.operation.identity.simulation
                     or metadata.model_version != self.operation.identity.model):

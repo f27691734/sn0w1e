@@ -1,6 +1,6 @@
 """Uniform validation for model-authored task results and stage manifests.
 
-Keep the model output out of public errors. Only an incomplete JSON envelope
+Keep the model output out of public errors. Only recoverable formatting issues
 can request a new turn. A mismatched identity cannot be repaired by substitution.
 """
 from pydantic import ValidationError
@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from app.strict_json import InvalidJSON, decode_json
 
 from ..schemas.common import StageSubmission
-from ..schemas.json_payload import json_payload
+from ..schemas.json_payload import json_payload, remove_trailing_commas
 from ..schemas.submission_envelope import status_submission
 from .errors import AgentError
 
@@ -52,6 +52,11 @@ def validate_output(raw, state, simulation, task_schema, task_context, expected,
         error.validation_errors = issues
         raise error from None
 
+    if "," in payload:
+        cleaned = remove_trailing_commas(payload)
+        if cleaned != payload:
+            payload = cleaned
+            observe("output_format_normalized", {"format": "trailing_separator"})
     try:
         value = decode_json(payload)
     except InvalidJSON as exc:
@@ -71,6 +76,15 @@ def validate_output(raw, state, simulation, task_schema, task_context, expected,
     try:
         if task_schema and task_context:
             return schema.model_validate({**value, **scope})
-        return schema.model_validate_json(payload)
+        result = schema.model_validate_json(payload)
     except ValidationError as exc:
-        reject(_schema_issues(exc, schema))
+        issues = tuple(_schema_issues(exc, schema))
+        recoverable = all(e["type"] in {"missing", "list_type", "tuple_type", "string_type"}
+                          for e in exc.errors(include_input=False, include_url=False))
+        reject(issues, correction="schema_format" if recoverable else None)
+    # A short path list may omit read-only files. Only expand a strict subset
+    # after every frozen path has an actual draft. Validation is still mandatory.
+    if expected and set(result.artifact_paths) < set(expected.artifact_paths):
+        observe("stage_submission_normalized", {"format": "persisted_paths"})
+        return expected
+    return result

@@ -21,6 +21,8 @@ const names: Record<string, string> = {
   format_correction_scheduled: '已安排一次格式纠正', stage_submission_rejected: '提交清单未通过校验',
   stage_submission_normalized: '提交清单格式已规范化', lease_expired: '后台任务租约已过期',
   artifact_validation_requested: '开始校验阶段文档', artifact_manifest_validated: '阶段文档已通过校验',
+  artifact_format_normalized: '已规范化文档格式', output_format_normalized: '已规范化提交格式',
+  profile_facts_deferred: 'Facts 无法自动补写，交由原会话修复',
   profile_facts_rendered: '已从结构化项目画像补写 Facts，等待文档校验',
   recon_synthesis_retry_requested: '已提交主会话重试', synthesis_retry_requested: '已提交主会话重试',
   trace_rotated: '更新对话留存', human_decision: '人工审核', operation_owner:'项目归属',
@@ -88,6 +90,7 @@ watch(() => props.revision, () => {
         <time>{{ new Date(row.created_at).toLocaleString() }}</time><span class="stage">阶段 {{ row.phase }}</span>
         {{ names[row.kind] || row.kind }}
         {{ row.payload.tool_id || '' }} {{ row.payload.error_code || '' }}
+        <span v-if="row.kind==='artifact_contract_rejected'"> · 修复 {{row.payload.repair_count}} / 3 {{row.payload.same_issues?' · 校验问题未变化':''}} {{row.payload.blocked?' · 已暂停':''}}</span>
         <span v-if="row.payload.reason || row.payload.cause"> · {{ row.payload.reason || row.payload.cause }}</span>
         <span v-if="row.kind==='model_stream_progress'"> · {{ row.payload.chunks }} 个分片 · {{ row.payload.elapsed_ms }} ms</span>
         <span v-if="row.kind==='model_stream_finished'"> · {{ row.payload.transport }} · {{ row.payload.body_complete ? '接收完整' : '未完整接收' }}</span>

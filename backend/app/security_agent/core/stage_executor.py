@@ -90,7 +90,7 @@ Python提供受限声明元数据，LLM负责项目类型、框架、组件职�
             else:
                 context += """当前为Phase 1主汇总会话。先读get_recon_summary，再分页读完get_recon_task_results。
 调用submit_project_profile保存结构化画像，之后写四份分析Markdown；file-inventory.md必须调用append_file_inventory分页写入全部资产。
-Markdown正文使用简体中文。逐项使用契约英文二级标题，例如单独一行 ## Facts，正文另起一行。元数据头由Python生成。
+正文使用简体中文。用 sections 时键写 Facts，正文不含标题。仅手写 Markdown 时用独立一行 ## Facts，正文另起一行。元数据头由Python生成。
 每份文档必须使用完整 Markdown 链接 [说明](source://UUID)，UUID 逐字使用已交付的 source_reference_ids。禁止裸写来源地址。
 所有必需文件都存在后提交StageSubmission；程序校验失败时只修复失败项，不能替换程序资产清单。
 """
@@ -161,6 +161,12 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             "submission_schema": StageSubmission.model_json_schema(),
             "allowed_resources": self.loader.catalog(op.phase).resources,
         }
+        if self.workspace and not self.output_schema:
+            context += """按 artifact_contract.required_artifacts 的完整逻辑路径和 required_sections 交付。
+通用 write_artifact 优先用 sections 对象（键为契约原名，值为有来源的中文正文，不写标题），或使用 content 写 Markdown。专用程序生成的文件仍用指定工具。
+首次 replace，续写 append 并传 expected_hash=上一版 content_hash。每节除链接和标记外至少12个有效字符。outline.missing 是缺节，incomplete 是正文不足，写盘成功不等于验收。
+只使用已交付的完整引用，禁止伪造元数据、完成状态、证据或审核结果。校验以程序读取为准。
+"""
         if self.workspace:
             payload["artifact_contract"] = self.workspace.contract.model_dump(
                 mode="json"
@@ -250,6 +256,9 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             text = ("上一批工具请求数量超限，整批未执行。请拆成小批，本轮只请求一个工具。"
                     if state.pending_correction == "tool_batch_limit" else
                     "上次输出不是完整 JSON，未被接受。请遵守原协议，只返回一个完整 JSON 对象，不加说明。")
+            if state.pending_correction == "schema_format":
+                text = ("请按照 submission_schema 修正以下字段的类型或缺失问题：" +
+                        "、".join(state.correction_fields) + "。不得编造内容或改变任务身份。")
             hint = {"role": "user", "content": text + ("\n" + hint["content"] if hint else "")}
         if hint:
             messages.append(hint)
@@ -276,7 +285,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             {
                 **state.model_dump(),
                 "iterations": state.iterations + 1,
-                "pending_correction": None,
+                "pending_correction": None, "correction_fields": (),
                 "messages": (*messages, response.wire()),
             }
         )
@@ -300,6 +309,8 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         corrected = SessionState.model_validate({
             **state.model_dump(), "messages": history, "iterations": iteration,
             "pending_correction": reason, "format_correction_used": True,
+            "correction_fields": tuple(item["path"] + "/" + item["type"]
+                                       for item in getattr(error, "validation_errors", ())),
         })
         return {"session": corrected.model_dump(mode="json"), "model_output": {"correct": True}}
 
@@ -387,6 +398,10 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     "elapsed_ms": round((time.monotonic() - started) * 1000),
                 },
             )
+            if name == "write_artifact" and result.status == "complete" and result.data.get("normalized"):
+                self.observe("artifact_format_normalized", {
+                    "path": result.data["path"], "revision": result.data["revision"],
+                })
             self.observe("tool_result", delivered.model_dump(mode="json"))
         return {
             "session": SessionState.model_validate(
@@ -403,10 +418,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
     def submit(self, channels):
         state = SessionState.model_validate(channels["session"])
         raw = channels["model_output"].get("content") or ""
-        expected = None
-        if (not self.output_schema and raw.lstrip()[:1].isalpha()
-                and getattr(self.model, "tool_protocol", "native") == "native"):
-            expected = self.expected_submission(state)
+        expected = self.expected_submission(state) if self.workspace and not self.output_schema else None
         try:
             result = validate_output(
                 raw, state, self.operation.identity.simulation,
@@ -427,7 +439,9 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         self.observe(
             "artifact_validation_requested",
             {
-                "artifact_paths": result.artifact_paths,
+                "artifact_paths": [item.path for item in self.workspace.contract.required_artifacts
+                                   if item.path in result.artifact_paths] if self.workspace else [],
+                "submitted_count": len(result.artifact_paths),
                 "gate_available": self.workspace is not None,
                 "stage_completed": False,
             },

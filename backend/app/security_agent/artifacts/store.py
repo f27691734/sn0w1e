@@ -92,6 +92,8 @@ class ArtifactStore:
         try:
             base = self.safe(str(manifest.operation_id), "manifests", str(manifest.id))
             path = self.safe(str(manifest.operation_id), "manifests", str(manifest.id), "manifest.json")
+            if not 0 < path.stat().st_size <= MAX_ARTIFACT_BYTES:
+                raise ValueError()
             raw = path.read_bytes()
             if len(raw) > MAX_ARTIFACT_BYTES or hashlib.sha256(raw).hexdigest() != expected_hash:
                 raise ValueError()
@@ -99,7 +101,7 @@ class ArtifactStore:
                 raise ValueError()
             for entry in manifest.entries:
                 target = self.safe(str(manifest.operation_id), "manifests", str(manifest.id), *self.logical(entry.path, manifest.phase))
-                if target.stat().st_size > MAX_ARTIFACT_BYTES or hashlib.sha256(target.read_bytes()).hexdigest() != entry.content_hash:
+                if not 0 < target.stat().st_size <= MAX_ARTIFACT_BYTES or hashlib.sha256(target.read_bytes()).hexdigest() != entry.content_hash:
                     raise ValueError()
         except AgentError:
             raise

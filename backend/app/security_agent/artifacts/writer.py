@@ -8,6 +8,7 @@ from ..models import ArtifactRecord, now
 from .contracts import ArtifactMetadata
 from .store import MAX_STAGE_BYTES
 from .validator import parse_document
+from .presentation import aliases, heading_label, normalize, outline, patch_sections
 
 
 def append_markdown(body: str, fragment: str) -> str:
@@ -21,15 +22,17 @@ class ArtifactWriter:
     def __init__(self, session, store, operation, work, contract, execution):
         self.session, self.store, self.operation, self.work = session, store, operation, work
         self.contract, self.execution = contract, execution
+        self.feedback = {}
 
     def latest(self, path):
         return self.session.scalar(select(ArtifactRecord).where(ArtifactRecord.operation_id == str(self.operation.operation_id),
             ArtifactRecord.phase == int(self.operation.phase), ArtifactRecord.path == path).order_by(ArtifactRecord.revision.desc()).limit(1))
 
-    def write(self, path, content, mode="replace", expected_hash=None):
+    def write(self, path, content, mode="replace", expected_hash=None, *, model_document=False):
         allowed = {item.path for item in self.contract.required_artifacts}
         if path not in allowed or self.execution.writable_paths is not None and path not in self.execution.writable_paths:
             raise AgentError("artifact_write_not_authorized")
+        requirement = next(item for item in self.contract.required_artifacts if item.path == path)
         previous = self.latest(path)
         if previous and previous.status == "validated":
             raise AgentError("artifact_validated_read_only")
@@ -37,16 +40,31 @@ class ArtifactWriter:
             raise AgentError("artifact_revision_conflict", tool_guidance=(
                 "版本已变更。先调用 read_artifact 核对现有内容，再使用最新 content_hash 作为 expected_hash。",
             ))
-        if mode == "append":
+        if mode == "repair" and model_document:
+            if not previous or not expected_hash:
+                raise AgentError("artifact_patch_requires_current_hash")
+            failed_sections = {i.section for i in self.execution.issues if i.path == path and i.code in {
+                "artifact_section_missing", "artifact_section_empty_or_placeholder"}}
+            _, body = parse_document(self.store.read(previous))
+            content = patch_sections(body, content, failed_sections)
+        elif mode == "append":
             if previous is None or expected_hash is None:
                 raise AgentError("artifact_append_requires_current_hash", tool_guidance=(
                     "首次写入请使用 replace。" if previous is None else
                     "追加前请调用 read_artifact，并将返回的 content_hash 填入 expected_hash。不要重复已保存段落。",
                 ))
             _, body = parse_document(self.store.read(previous))
+            if (model_document and body and not body.endswith(("\n", "\r"))
+                    and heading_label(content.partition("\n")[0], aliases(requirement), "##")):
+                content = "\n\n" + content
             content = append_markdown(body, content)
         elif mode != "replace":
             raise AgentError("artifact_write_mode_invalid")
+        if model_document:
+            original = content
+            if mode != "repair":
+                content = normalize(content, requirement)
+            self.feedback = {"normalized": content != original, "outline": outline(content, requirement)}
         if content.startswith("---") or "\x00" in content:
             raise AgentError("artifact_body_invalid")
         total = self.session.scalar(select(func.coalesce(func.sum(ArtifactRecord.size_bytes), 0)).where(

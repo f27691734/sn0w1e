@@ -210,15 +210,7 @@ def turn(state, work, workspace, repository, model, loader, reserve, active, buf
                     },
                 )
             except ArtifactContractError as exc:
-                prompt = workspace.repair(exc)
-                buffer.observe(
-                    "artifact_contract_rejected",
-                    {
-                        "errors": exc.errors,
-                        "repair_count": workspace.execution.repair_count,
-                        "blocked": workspace.execution.blocked,
-                    },
-                )
+                prompt = workspace.repair(exc, buffer.observe)
                 if workspace.execution.blocked:
                     outcome, error = "paused", "artifact_contract_failed"
                 else:

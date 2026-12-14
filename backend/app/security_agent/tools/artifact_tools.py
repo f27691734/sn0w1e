@@ -1,8 +1,9 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from ..artifacts.presentation import render_segments
 from ..core.errors import AgentError
 from ..schemas.common import Contract, Phase, ResultStatus
 from .registry import ToolSpec
@@ -14,9 +15,18 @@ class Empty(Contract):
 
 class WriteArtifact(Contract):
     path: str = Field(max_length=200)
-    content: str = Field(min_length=1, max_length=3000)
-    mode: Literal["replace", "append"] = "replace"
+    content: str | None = Field(default=None, min_length=1, max_length=3000)
+    sections: dict[str, str] | None = Field(default=None, min_length=1, max_length=32)
+    mode: Literal["replace", "append", "repair"] = "replace"
     expected_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def one_format(self):
+        if (self.content is None) == (self.sections is None):
+            raise ValueError("Choose either sections or content.")
+        if self.mode == "repair" and (not self.sections or not self.expected_hash):
+            raise ValueError("Repair needs sections and expected_hash.")
+        return self
 
 
 class ArtifactPath(Contract):
@@ -37,6 +47,11 @@ class WriteResult(Contract):
     revision: int
     content_hash: str
     status: str
+
+
+class DraftResult(WriteResult):
+    normalized: bool
+    outline: dict
 
 
 class ReadResult(WriteResult):
@@ -80,8 +95,13 @@ def attach_artifact_tools(registry, workspace):
             raise AgentError("recon_inventory_requires_program_writer")
         if int(workspace.operation.phase)==3 and args.path in {"stages/phase-3/coverage-ledger.md","stages/phase-3/finding-records.md"}:
             raise AgentError("audit_ledger_requires_program_writer")
-        row = workspace.writer().write(args.path, args.content, args.mode, args.expected_hash)
-        return {"status": "complete", "data": describe(row)}
+        requirement = next((item for item in workspace.contract.required_artifacts if item.path == args.path), None)
+        if requirement is None:
+            raise AgentError("artifact_write_not_authorized")
+        content = render_segments(args.sections, requirement) if args.sections else args.content
+        writer = workspace.writer()
+        row = writer.write(args.path, content, args.mode, args.expected_hash, model_document=True)
+        return {"status": "complete", "data": {**describe(row), **writer.feedback}}
 
     def page(row, raw, args, upstream=False):
         low, high = args.offset, min(len(raw), args.offset + args.byte_limit)
@@ -120,7 +140,7 @@ def attach_artifact_tools(registry, workspace):
 
     for name, description, schema, output, handler in (
         ("get_artifact_contract", "读取当前阶段固定 YAML 契约及本轮允许修复的路径。", Empty, ContractResult, specification),
-        ("write_artifact", "真实写入 Markdown 修订，单次最多3000字符。长文分块append并提供当前摘要；通过的文件只读。", WriteArtifact, WriteResult, write),
+        ("write_artifact", "写入草稿。sections 为章节名到正文的对象，或 content 为 Markdown，二选一。含标题最多3000字符。append 或 repair 传最新 expected_hash。repair 只用 sections 补缺节和空节。outline 仅预检。", WriteArtifact, DraftResult, write),
         ("read_artifact", "读取当前阶段的文件与校验错误，不读取其他阶段草稿。", ArtifactPath, ReadResult, read),
         ("read_upstream_artifact", "只读授权且完整校验的上游产物；不接受任意文件路径。", UpstreamId, ReadResult, upstream),
     ):
