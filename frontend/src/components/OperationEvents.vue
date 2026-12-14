@@ -72,18 +72,21 @@ watch(() => props.revision, () => {
 </script>
 <template>
   <section class="panel">
-    <h2>执行事件</h2>
+    <div class="section-head"><h2>执行事件</h2>
     <div class="actions">
       <el-button :disabled="busy" @click="read(null)">{{ before ? '回到最新' : '刷新事件' }}</el-button>
       <el-button :disabled="busy || next === null" @click="read(next)">更早的事件</el-button>
       <el-checkbox v-model="all">显示全部调用和检查点</el-checkbox>
     </div>
+    </div>
     <p class="subtitle">{{ before ? '历史页已暂停跟随' : '最近一页，最新在前' }} · 当前页显示 {{ visible.length }}/{{ rows.length }} 条</p>
     <el-alert v-if="warning" type="warning" :title="warning" :closable="false" />
     <p v-if="!visible.length && rows.length">本页仅有调用记录，可勾选上方选项查看。</p>
-    <details v-for="row in visible" :key="row.id">
+    <div class="empty" v-if="!rows.length && !warning && !busy">尚无执行事件</div>
+    <details v-for="row in visible" :key="row.id" :class="{negative:row.payload.error_code||/failed|rejected/.test(row.kind),positive:/completed|validated/.test(row.kind)}">
       <summary>
-        {{ new Date(row.created_at).toLocaleString() }} · 阶段 {{ row.phase }} · {{ names[row.kind] || row.kind }}
+        <time>{{ new Date(row.created_at).toLocaleString() }}</time><span class="stage">阶段 {{ row.phase }}</span>
+        {{ names[row.kind] || row.kind }}
         {{ row.payload.tool_id || '' }} {{ row.payload.error_code || '' }}
         <span v-if="row.payload.reason || row.payload.cause"> · {{ row.payload.reason || row.payload.cause }}</span>
         <span v-if="row.kind==='model_stream_progress'"> · {{ row.payload.chunks }} 个分片 · {{ row.payload.elapsed_ms }} ms</span>
@@ -97,6 +100,14 @@ watch(() => props.revision, () => {
   </section>
 </template>
 <style scoped>
-details { border-bottom: 1px solid var(--el-border-color-lighter); padding: 9px 0; overflow-wrap: anywhere }
-summary { cursor: pointer; font-size: 14px }
+details{position:relative;padding:0 0 0 20px;margin:0;overflow-wrap:anywhere;--mark:var(--primary)}
+details.negative{--mark:var(--bad)}details.positive{--mark:var(--good)}
+details:before{position:absolute;content:'';left:0;top:20px;width:8px;height:8px;background:var(--mark);border-radius:50%}
+details:not(:last-child):after{position:absolute;content:'';left:3px;top:30px;bottom:-18px;width:1px;background:var(--border)}
+summary{list-style:none;font-size:13px;padding:13px 0 12px;border-bottom:1px solid var(--border)}
+summary:after{content:'＋';float:right;color:var(--muted)}
+details[open] summary:after{content:'−'}
+time,.stage{font-size:12px;color:var(--muted);margin-right:13px}
+.stage{padding:3px 7px;background:var(--tint);border-radius:5px}
+@media(max-width:600px){time{display:block;margin:0 0 5px}}
 </style>

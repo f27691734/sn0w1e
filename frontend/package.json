@@ -8,6 +8,7 @@
     "build": "vue-tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@lucide/vue": "1.91.0",
     "axios": "^1.13.5",
     "echarts": "^6.0.0",
     "element-plus": "^2.13.1",

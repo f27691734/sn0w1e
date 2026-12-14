@@ -6,6 +6,7 @@ import {
   ElProgress, ElSelect, ElSkeleton, ElSwitch, ElTable, ElTableColumn, ElTag, ElLoading,
 } from 'element-plus'
 import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 import './style.css'
 import App from './App.vue'
 
@@ -14,6 +15,7 @@ const router = createRouter({
   routes: [
     { path: '/', component: () => import('./pages/Dashboard.vue') },
     { path: '/scans/new', component: () => import('./pages/NewScan.vue') },
+    { path: '/reviews', component: () => import('./pages/Scans.vue') },
     { path: '/scans', component: () => import('./pages/Scans.vue') },
     { path: '/operations/:id', component: () => import('./pages/SecurityOperation.vue') },
     { path: '/scans/:id', component: () => import('./pages/ScanDetail.vue') },

@@ -46,7 +46,11 @@ onMounted(() => load())
     <div><h1>安全发现</h1><p class="subtitle">漏洞风险与安全规范分开查看。待审核是风险候选，人工确认与误报状态单独标记。</p></div>
   </header>
   <section class="panel">
-    <div class="actions"><el-button :type="analysisKind==='discovery'?'primary':'default'" @click="analysisKind='discovery';load()">漏洞风险</el-button><el-button :type="analysisKind==='standards'?'primary':'default'" @click="analysisKind='standards';load()">安全规范关注项</el-button><el-button @click="analysisKind=undefined;load()">全部发现</el-button></div>
+    <div class="tabs">
+      <button :class="{on:analysisKind==='discovery'}" @click="analysisKind='discovery';load()">漏洞风险</button>
+      <button :class="{on:analysisKind==='standards'}" @click="analysisKind='standards';load()">安全规范关注项</button>
+      <button :class="{on:!analysisKind}" @click="analysisKind=undefined;load()">全部发现</button>
+    </div>
     <form class="controls" @submit.prevent="load()">
       <el-input v-model="search" maxlength="120" placeholder="原始标题或文件路径" aria-label="搜索发现" />
       <el-select v-model="severity" clearable placeholder="严重程度" aria-label="严重程度">
@@ -63,10 +67,6 @@ onMounted(() => load())
         <el-option value="ai" label="AI" />
         <el-option value="mock" label="Mock" />
       </el-select>
-      <el-select v-model="analysisKind" clearable placeholder="审计流程" aria-label="审计流程">
-        <el-option value="standards" label="安全规范检查" />
-        <el-option value="discovery" label="漏洞候选挖掘" />
-      </el-select>
       <el-button native-type="submit" type="primary" :loading="loading">搜索</el-button>
     </form>
     <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
@@ -81,7 +81,7 @@ onMounted(() => load())
         <template #default="{ row }">{{ findingTypeLabels[row.finding_type] ?? row.finding_type }}</template>
       </el-table-column>
       <el-table-column label="严重程度" width="100">
-        <template #default="{ row }">{{ severityLabels[row.severity as Severity] }}</template>
+        <template #default="{ row }"><span class="badge" :class="row.severity">{{ severityLabels[row.severity as Severity] }}</span></template>
       </el-table-column>
       <el-table-column label="置信度" width="86">
         <template #default="{ row }">{{ Math.round(row.confidence * 100) }}%</template>
@@ -90,7 +90,7 @@ onMounted(() => load())
         <template #default="{ row }"><span class="location">{{ row.file_path }}:{{ row.line }}</span></template>
       </el-table-column>
       <el-table-column label="审核状态" width="100">
-        <template #default="{ row }"><el-tag>{{ reviewLabels[row.status as ReviewStatus] }}</el-tag></template>
+        <template #default="{ row }"><span class="badge" :class="row.status">{{ reviewLabels[row.status as ReviewStatus] }}</span></template>
       </el-table-column>
     </el-table>
     <div class="actions pager">
@@ -101,5 +101,5 @@ onMounted(() => load())
 </template>
 
 <style scoped>
-.finding-summary{font-size:13px;color:#606266;line-height:1.65;margin:6px 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.finding-summary{font-size:13px;color:var(--muted);line-height:1.65;margin:6px 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 </style>

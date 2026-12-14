@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { FileDown, RefreshCw, Search, ListFilter, FileCode2, Inbox } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
 import { errorMessage, get, post, reviewLabels, severityLabels, type ReviewStatus, type Severity } from '../api'
 const props=defineProps<{id:string;status:string}>()
 const emit=defineEmits<{select:[id:string]}>()
@@ -19,6 +20,13 @@ interface Report {
 const categories:Record<string,string>={identity:'身份与权限',injection:'输入处理',file_parser:'文件与解析',integer_binary:'整数与二进制',execution:'执行边界',network:'网络访问',framework:'框架配置',browser:'浏览器',state_async:'状态与异步',concurrency_lifetime:'并发与生命周期',cryptography:'密码学',memory:'内存',resource_dos:'资源限制',supply_chain:'供应链',information_leak:'信息保护'}
 const classes:Record<string,string>={confirmed_vulnerability:'高置信候选',high_confidence_vulnerability:'高置信候选',potential_vulnerability:'潜在风险',security_weakness:'安全弱点',unknown:'待核实'}
 const report=ref<Report>()
+const active=ref('')
+const current=computed(()=>report.value?.items.find(i=>i.id===active.value) || report.value?.items[0])
+const loading=ref(false)
+function choose(id:string){
+  active.value=id
+  if(selected.value?.id!==id)selected.value=undefined
+}
 const cursor=ref(0)
 const query=ref('')
 const severity=ref('')
@@ -33,15 +41,18 @@ const prefix='/security-agent/operations/'+props.id
 let request=0
 async function load(offset=0){
   const ticket=++request
+  loading.value=true
   try{
     const data=await get<Report>(prefix+'/report',{cursor:offset,q:query.value.trim(),severity:severity.value||undefined,verdict:verdict.value||undefined})
     if(ticket!==request)return
     if(!data.items.length && offset>0){await load();return}
     report.value=data
+    active.value=current.value?.id||''
     cursor.value=offset
     selected.value=undefined
     error.value=''
   }catch(e){if(ticket===request)error.value=errorMessage(e)}
+  finally{if(ticket===request)loading.value=false}
 }
 watch(()=>props.status,()=>void load(),{immediate:true})
 function edit(row:Item){
@@ -86,50 +97,69 @@ async function download(kind:'confirmed'|'checks'|'progress'){
 </script>
 <template>
   <section class="panel" id="report">
-    <div class="actions"><h2>审核与报告</h2><el-button @click="load(cursor)">刷新报告</el-button>
-      <el-button :disabled="exporting" @click="download('progress')">导出进度 JSON</el-button>
+    <div class="section-head">
+      <h2>审核与报告</h2>
+      <div class="actions">
+        <el-button :loading="loading" @click="load(cursor)"><RefreshCw/>刷新报告</el-button>
+        <el-button :disabled="exporting" @click="download('progress')"><FileDown/>导出进度 JSON</el-button>
+        <el-button v-if="report?.phase===3" :disabled="report.simulation||!report.finished||exporting" @click="download('confirmed')">导出人工确认漏洞 JSON</el-button>
+      </div>
     </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false"/>
     <template v-if="report">
       <p v-for="w in report.warnings" :key="w" class="subtitle">{{ w }}</p>
-      <div class="actions"><span v-for="t in report.tasks" :key="t.phase">阶段 {{ t.phase }} · 子任务 {{ t.complete }}/{{ t.total }} · 失败 {{ t.failed }}</span></div>
+      <details :open="report.phase!==3"><summary>各阶段任务进度</summary>
+        <p v-for="t in report.tasks" :key="t.phase">阶段 {{ t.phase }} · 子任务 {{ t.complete }}/{{ t.total }} · 失败 {{ t.failed }}</p>
+      </details>
       <template v-if="report.phase===3">
-        <h3>人工审核</h3>
-        <div class="actions">
-          <el-button v-for="(label,key) in reviewLabels" :key="key" :type="verdict===key?'primary':'default'" @click="verdict=key;load()">{{ label }} {{ report.review_counts[key]||0 }}</el-button>
-          <el-button @click="verdict='';load()">全部候选</el-button>
-          <el-button :disabled="report.simulation||!report.finished||exporting" @click="download('confirmed')">导出人工确认漏洞 JSON</el-button>
+        <div class="tabs">
+          <button :class="{on:!verdict}" @click="verdict='';load()">全部候选</button>
+          <button v-for="(label,key) in reviewLabels" :key="key" :class="{on:verdict===key}" @click="verdict=key;load()">{{ label }} {{ report.review_counts[key]||0 }}</button>
         </div>
-        <p class="subtitle">模型分类和置信度仅供参考。只有人工确认的记录进入漏洞导出。无候选也可能存在检查缺口。</p>
-        <div class="controls">
-          <el-input v-model="query" clearable maxlength="120" placeholder="搜索标题、摘要、类型或路径" @keyup.enter="load()"/>
-          <el-select v-model="severity" clearable placeholder="全部风险" @change="load()">
+        <form class="controls" @submit.prevent="load()">
+          <el-input v-model="query" clearable placeholder="搜索标题、摘要、类型或路径" aria-label="搜索风险候选" @clear="load()">
+            <template #prefix><Search :size="16"/></template>
+          </el-input>
+          <el-select v-model="severity" clearable placeholder="全部风险" aria-label="全部风险" @change="load()">
             <el-option v-for="(label,key) in severityLabels" :key="key" :value="key" :label="label"/>
           </el-select>
-          <el-button @click="load()">搜索</el-button>
-        </div>
-        <article v-for="item in report.items" :key="item.id">
-          <div class="actions"><el-tag>{{ severityLabels[item.severity]||item.severity }}</el-tag>
-            <b>{{ reviewLabels[item.review] }}</b>
-            <span class="subtitle">{{ classes[item.classification]||item.classification }} · 置信度 {{ Math.round(item.confidence*100) }}%</span>
+          <el-button native-type="submit"><ListFilter/>筛选</el-button>
+        </form>
+        <div v-if="current" class="review-grid">
+          <div class="index" aria-label="风险候选目录">
+            <button v-for="item in report.items" :key="item.id" :aria-pressed="item.id===current.id" :disabled="saving" @click="choose(item.id)">
+              <div class="actions"><span class="badge" :class="item.severity">{{severityLabels[item.severity]||item.severity}}</span>
+                <small>{{reviewLabels[item.review]}}</small></div>
+              <strong>{{item.title}}</strong>
+              <span class="location">{{item.location.path.split('/').pop()}} · L{{item.location.start_line}}</span>
+            </button>
           </div>
+          <article v-for="item in [current]" :key="item.id">
+            <div class="actions"><span class="badge" :class="item.severity">{{severityLabels[item.severity]||item.severity}}</span>
+              <span class="badge" :class="item.review">{{reviewLabels[item.review]}}</span>
+              <span class="muted">{{classes[item.classification]||item.classification}} · 置信度 {{Math.round(item.confidence*100)}}%</span>
+            </div>
           <h3>{{ item.title }}</h3>
           <p>{{ item.summary }}</p>
-          <p class="location">{{ item.location.path }} · L{{ item.location.start_line }}–{{ item.location.end_line }}</p>
+          <p class="location"><FileCode2 :size="15"/> {{ item.location.path }} · L{{ item.location.start_line }}–{{ item.location.end_line }}</p>
           <div class="actions">
             <el-button @click="emit('select',item.id)">查看证据与修复建议</el-button>
-            <el-button v-if="report.can_review" @click="edit(item)">人工审核</el-button>
+            <el-button type="primary" v-if="report.can_review" @click="edit(item)">人工审核</el-button>
           </div>
           <details v-if="item.history.length"><summary>审核历史 · {{ item.history.length }}</summary>
             <p v-for="rev in item.history" :key="rev.revision">{{ new Date(rev.created_at).toLocaleString() }} · {{ rev.operator }} · {{ reviewLabels[rev.verdict] }} · {{ rev.note }}</p>
           </details>
-          <form v-if="report.can_review && selected?.id===item.id" @submit.prevent="save">
+          <form class="decision" v-if="report.can_review && selected?.id===item.id" @submit.prevent="save">
             <el-select v-model="nextVerdict" placeholder="选择人工结论"><el-option v-for="(label,key) in reviewLabels" :key="key" :value="key" :label="label"/></el-select>
             <el-input v-model="note" maxlength="1500" type="textarea" placeholder="填写审核依据，不要写入凭证"/>
             <el-button native-type="submit" type="primary" :disabled="!note.trim()||!nextVerdict" :loading="saving">保存审核</el-button>
             <el-button @click="selected=undefined">收起</el-button>
           </form>
-        </article>
+            <slot name="evidence" :activeId="item.id"/>
+          </article>
+        </div>
+        <div v-else class="empty"><Inbox :size="28"/>当前没有匹配的风险候选</div>
+        <p class="subtitle">模型分类和置信度仅供参考。只有人工确认的记录进入漏洞导出。无候选也可能存在检查缺口。</p>
         <div class="actions pager"><span>共 {{ report.total }} 项</span><el-button :disabled="!cursor" @click="load(cursor-20)">上一页</el-button><el-button :disabled="report.next_cursor===null" @click="load(cursor+20)">下一页</el-button></div>
         <details><summary>基础检查记录 · 按类别查看</summary>
           <p class="subtitle">按已完成片段计数。已检查不等于符合安全规范。</p>
@@ -141,7 +171,18 @@ async function download(kind:'confirmed'|'checks'|'progress'){
   </section>
 </template>
 <style scoped>
-article{border-top:1px solid var(--border);padding:18px 0;overflow-wrap:anywhere}
-article h3{margin:12px 0 6px;font-size:18px}article p{line-height:1.65}
-summary{cursor:pointer;padding:10px 0}form{margin-top:12px}form>*{margin-top:10px}
+.review-grid{display:grid;grid-template-columns:minmax(245px,32%) minmax(0,1fr);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.index{max-height:550px;overflow:auto;border-right:1px solid var(--border)}
+.index button{display:block;width:100%;padding:15px;text-align:left;border-bottom:1px solid var(--border);font-size:13px;overflow-wrap:anywhere}
+.index button:hover{background:var(--tint)}
+.index button[aria-pressed=true]{background:var(--active);box-shadow:inset 3px 0 var(--primary)}
+.index button:focus-visible{outline-offset:-3px}
+.index small{color:var(--muted);font-size:12px}
+.index strong{display:block;font-size:14px;margin:7px 0}
+article{overflow-wrap:anywhere;padding:22px;min-width:0}
+article h3{font-size:19px}
+article .location{margin-bottom:24px}
+summary{padding:6px 0}
+.decision{margin-top:12px}.decision>*{margin-top:10px}
+@media(max-width:970px){.review-grid{grid-template-columns:1fr}.index{max-height:210px;border:0;border-bottom:1px solid var(--border)}article{padding:16px}}
 </style>

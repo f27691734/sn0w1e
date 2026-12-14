@@ -143,20 +143,26 @@ onBeforeUnmount(() => { disposed = true })
 </template>
 
 <style scoped>
+.trace-heading+.actions{margin-top:16px}
+.model_request>summary strong{color:var(--info)}
+.model_response>summary strong{color:var(--good)}
+.tool_result>summary strong{color:var(--warn)}
+.trace-card>summary{font-size:13px;border-radius:7px}
+.trace-card>summary:hover{color:var(--primary)}
 .trace-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
 .trace-heading h2 { margin-top:0; }
-.trace-card { border:1px solid var(--border); border-left:5px solid #64748b; border-radius:8px; margin-top:14px; }
+.trace-card { border:1px solid var(--border); border-left:3px solid #64748b; border-radius:8px; margin-top:14px; }
 .trace-card.model_request { border-left-color:#2563eb; }
 .trace-card.model_response { border-left-color:#15803d; }
 .trace-card.tool_result { border-left-color:#b45309; }
-.trace-card > summary { padding:14px; cursor:pointer; overflow-wrap:anywhere; background:#f8fafc; }
+.trace-card > summary { padding:14px; cursor:pointer; overflow-wrap:anywhere; background:var(--tint); }
 .trace-card > summary strong { margin-right:14px; }
 .trace-card > summary span, time { margin-right:12px; font-size:12px; }
 .trace-card > summary .location { display:block; margin-top:7px; }
 .trace-body { padding:4px 16px 16px; min-width:0; }
 .trace-message, .trace-body > details { border:1px solid var(--border); padding:10px; border-radius:6px; margin:10px 0; }
 .trace-body summary { cursor:pointer; overflow-wrap:anywhere; }
-pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:440px; overflow:auto; background:#f4f7fd; padding:12px; border-radius:6px; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:440px; overflow:auto; background:var(--tint); padding:12px; border-radius:6px; }
 .trace-pager { margin-top:16px; }
 @media(max-width:600px) { .trace-heading { flex-direction:column; } }
 </style>

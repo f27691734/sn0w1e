@@ -72,7 +72,7 @@ onBeforeUnmount(() => {
   <el-alert v-if="error" class="error" :title="error" type="error" :closable="false" />
   <template v-if="scan">
     <section class="panel">
-      <h2>{{ scan.scanner === 'static' ? '静态扫描与索引进度' : '扫描进度' }} <el-tag>{{ jobLabels[scan.status] }}</el-tag></h2>
+      <h2>{{ scan.scanner === 'static' ? '静态扫描与索引进度' : '扫描进度' }} <span class="badge" :class="scan.status">{{ jobLabels[scan.status] }}</span></h2>
       <el-progress :percentage="scan.progress" :status="scan.status === 'failed' ? 'exception' : undefined" />
       <p>扫描引擎 {{ scannerLabels[scan.scanner] }}</p>
       <p>识别语言 {{ scan.languages.join('、') || '—' }}</p>

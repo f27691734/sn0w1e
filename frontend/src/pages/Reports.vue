@@ -69,10 +69,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       <el-select v-model="jobId" filterable placeholder="选择已完成的扫描" aria-label="报告扫描任务">
         <el-option v-for="scan in scans" :key="scan.id" :value="scan.id" :label="scan.project_name + ' · ' + formatTime(scan.created_at)" />
       </el-select>
-      <el-select v-model="statuses" multiple aria-label="报告审核状态" placeholder="审核状态">
+      <el-select v-model="statuses" multiple collapse-tags collapse-tags-tooltip aria-label="报告审核状态" placeholder="审核状态">
         <el-option v-for="(label, key) in reviewLabels" :key="key" :value="key" :label="label" />
       </el-select>
-      <el-select v-model="severities" multiple aria-label="报告严重程度" placeholder="严重程度">
+      <el-select v-model="severities" multiple collapse-tags collapse-tags-tooltip aria-label="报告严重程度" placeholder="严重程度">
         <el-option v-for="(label, key) in severityLabels" :key="key" :value="key" :label="label" />
       </el-select>
       <el-checkbox v-model="includeAI">包含历史 AI 发现</el-checkbox>
@@ -86,7 +86,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
     <el-table :data="reports" empty-text="暂无报告">
       <el-table-column label="项目" min-width="180"><template #default="{ row }"><RouterLink :to="'/reports/' + row.id">{{ row.project_name }}</RouterLink></template></el-table-column>
       <el-table-column label="生成时间" min-width="170"><template #default="{ row }">{{ formatTime(row.created_at) }}</template></el-table-column>
-      <el-table-column label="状态" width="110"><template #default="{ row }">{{ reportStatusLabels[row.status] }}</template></el-table-column>
+      <el-table-column label="状态" width="110"><template #default="{ row }"><span class="badge" :class="row.status">{{ reportStatusLabels[row.status] }}</span></template></el-table-column>
       <el-table-column label="发现数量" width="110"><template #default="{ row }">{{ row.metrics.findings ?? '—' }}</template></el-table-column>
       <el-table-column label="导出" min-width="230"><template #default="{ row }"><div v-if="row.status === 'completed'" class="actions"><a v-for="format in reportFormats" :key="format" href="#" @click.prevent="exportFile(reportDownload(row.id,format))">{{ format.toUpperCase() }}</a></div></template></el-table-column>
     </el-table>

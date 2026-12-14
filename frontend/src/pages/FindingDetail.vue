@@ -53,11 +53,11 @@ onMounted(async () => {
   <template v-if="finding">
     <section class="panel">
       <div class="actions">
-        <el-tag>{{ severityLabels[finding.severity] }}</el-tag>
+        <span class="badge" :class="finding.severity">{{severityLabels[finding.severity]}}</span>
         <el-tag type="info">{{ finding.engine === 'ai' ? 'AI' : finding.engine === 'semgrep' ? 'Semgrep' : 'Mock' }}</el-tag>
         <el-tag>{{ finding.analysis_kind === 'standards' ? '安全规范检查' : '漏洞候选挖掘' }}</el-tag>
         <el-tag type="info">置信度 {{ Math.round(finding.confidence * 100) }}%</el-tag>
-        <el-tag type="success">{{ reviewLabels[finding.status] }}</el-tag>
+        <span class="badge" :class="finding.status">{{reviewLabels[finding.status]}}</span>
       </div>
       <p v-if="finding.rule_id" class="location">规则 {{ finding.rule_id }} · {{ finding.cwe }}</p>
 
