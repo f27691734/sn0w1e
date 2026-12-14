@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from langgraph.graph import END, START, StateGraph
 
 from ..schemas.common import StageSubmission
+from ..schemas.submission_envelope import status_submission
 from ..schemas.json_payload import json_payload
 from .checkpoint import SessionCheckpointer
 from .context_manager import bounded_result, reduce_history, wire_size
@@ -196,7 +197,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             ),
         )
 
-    def submission_hint(self, state):
+    def expected_submission(self, state):
         # Use the frozen contract and persisted drafts, never model-provided paths.
         if (not self.workspace or self.output_schema or int(state.phase) != 1
                 or not self.workspace.work.recon_state.get("profile")
@@ -206,11 +207,17 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         writer = self.workspace.writer()
         if not all(writer.latest(path) is not None for path in paths):
             return None
-        payload = StageSubmission(
+        return StageSubmission(
             operation_id=state.operation_id, session_id=state.session_id,
             phase=state.phase, simulation=self.operation.identity.simulation,
             artifact_paths=paths,
-        ).model_dump(mode="json")
+        )
+
+    def submission_hint(self, state):
+        expected = self.expected_submission(state)
+        if expected is None:
+            return None
+        payload = expected.model_dump(mode="json")
         if getattr(self.model, "tool_protocol", "native") == "json_actions":
             payload = {"action": "submit_artifacts", "submission": payload}
         return {"role": "user", "content": (
@@ -384,10 +391,18 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     }
                 ).model_dump(mode="json")
             }
+        raw = channels["model_output"].get("content") or ""
+        payload = json_payload(raw)
+        if (payload == raw and raw.lstrip()[:1].isalpha()
+                and getattr(self.model, "tool_protocol", "native") == "native"):
+            expected = self.expected_submission(state)
+            if expected is not None:
+                normalized = status_submission(raw, expected)
+                if normalized is not None:
+                    payload = normalized
+                    self.observe("stage_submission_normalized", {"format": "status_then_json"})
         try:
-            result = StageSubmission.model_validate_json(
-                json_payload(channels["model_output"].get("content") or "")
-            )
+            result = StageSubmission.model_validate_json(payload)
         except ValidationError as exc:
             # Never publish arbitrary model values or unknown JSON keys.
             issues = []
