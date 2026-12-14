@@ -3,6 +3,7 @@ import json
 import ssl
 import time
 
+from . import MAX_TOOL_CALLS_PER_RESPONSE
 from .stream import assemble
 
 import httpx
@@ -31,7 +32,7 @@ class ToolCall(BaseModel):
 class ModelMessage(BaseModel):
     role: str = "assistant"
     content: str | None = Field(default=None, max_length=64000)
-    tool_calls: list[ToolCall] = Field(default_factory=list, max_length=4)
+    tool_calls: list[ToolCall] = Field(default_factory=list, max_length=MAX_TOOL_CALLS_PER_RESPONSE)
 
     def wire(self):
         data = {"role": "assistant", "content": self.content}

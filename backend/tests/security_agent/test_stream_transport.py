@@ -110,3 +110,27 @@ def test_provider_can_return_regular_json_for_stream_request():
     observed = []
     assert adapter.complete([], [], observer=lambda k,v: observed.append((k,v))).content=="ok"
     assert observed[-1][1]["transport"]=="json"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("count", [6, 16, 17])
+def test_batched_calls_keep_order_and_reject_oversize_atomically(stream, count):
+    names = ["list_repository_files", "get_component_metadata", "collect_interface_metadata",
+             "read_dependency_manifest", "get_deployment_metadata", "get_build_metadata"]
+    calls = [{"id": f"call-{i}", "type": "function", "function": {
+        "name": names[i % len(names)], "arguments": json.dumps({"limit": 50 if i == 0 else 20})
+    }} for i in range(count)]
+    if stream:
+        raw = b"".join(chunk({"tool_calls": [dict(call, index=i)]})
+                       for i, call in enumerate(calls)) + chunk({}, "tool_calls") + DONE
+        adapter = stream_model(raw)
+    else:
+        packet = {"choices": [{"finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": "", "tool_calls": calls}}]}
+        cfg = LLMSettings(provider="openai", model="example", base_url="https://fixture.invalid/v1")
+        adapter = OpenAIAdapter(cfg, httpx.MockTransport(lambda _: httpx.Response(200, json=packet)))
+    if count > 16:
+        with pytest.raises(LLMError):
+            adapter.complete([], [])
+    else:
+        assert adapter.complete([], []).wire()["tool_calls"] == calls

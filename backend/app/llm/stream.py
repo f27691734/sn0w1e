@@ -2,6 +2,8 @@
 import json
 import time
 
+from . import MAX_TOOL_CALLS_PER_RESPONSE
+
 
 class StreamError(ValueError):
     pass
@@ -71,7 +73,7 @@ def assemble(chunks, limit, observe, started):
             if not isinstance(part, dict):
                 raise StreamError("tool")
             idx = part.get("index")
-            if type(idx) is not int or not 0 <= idx < 4 or part.get("type", "function") != "function":
+            if type(idx) is not int or not 0 <= idx < MAX_TOOL_CALLS_PER_RESPONSE or part.get("type", "function") != "function":
                 raise StreamError("tool")
             item = calls.setdefault(idx, {"id": None, "name": None, "args": []})
             fn = part.get("function", {})

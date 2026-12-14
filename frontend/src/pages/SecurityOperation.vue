@@ -16,6 +16,18 @@ interface ContextUsage {
   total_bytes:number; budget_bytes:number; remaining_bytes:number
 }
 interface Activity { kind:string; created_at:string; elapsed_ms?:number; chunks?:number; content_chars?:number; tool_calls?:number }
+function modelFailureHint(failure: Record<string, unknown>) {
+  const errors = failure.validation_errors
+  if (Array.isArray(errors) && errors.some(e => e?.path === 'tool_calls' && e?.type === 'too_long')) {
+    const count = typeof failure.tool_call_count === 'number' ? `（${failure.tool_call_count} 个）` : ''
+    return `模型单次返回的工具请求数量${count}超过当时的平台上限，本批未执行。延长超时无效。`
+  }
+  if (failure.cause === 'ReadTimeout') return '等待模型响应超时。'
+  if (failure.remote_error_code === 'context_length_exceeded') return '模型服务拒绝了超出上下文窗口的请求。'
+  if (failure.finish_reason === 'length') return '模型输出达到长度限制，响应未完成。'
+  if (failure.cause === 'StreamError') return '流式响应不完整或格式异常。'
+  return '模型调用失败，请查看下方诊断。'
+}
 const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
 const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const revision = ref(0)
@@ -194,6 +206,9 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <p>{{ detail.context_usage.protocol }} · 消息 {{ detail.context_usage.message_bytes }} B · 工具定义 {{ detail.context_usage.definition_bytes }} B · 协议封装 {{ detail.context_usage.envelope_bytes }} B</p>
       <p v-if="detail.context_usage.remaining_bytes < 0">超出 {{ -detail.context_usage.remaining_bytes }} B，请求在发送前被拒绝。延长网络超时无法解除此限制。</p>
     </details>
+    <p v-if="detail.model_failure && detail.state.error_code==='model_request_failed'" role="alert">
+      {{ modelFailureHint(detail.model_failure) }}
+    </p>
     <details v-if="detail.model_failure"><summary>最近模型调用诊断（不含响应正文）</summary><pre>{{ JSON.stringify(detail.model_failure,null,2) }}</pre></details>
     <p v-if="detail.state.phase===2">接口评估任务 {{ detail.threat_tasks.complete }}/{{ detail.threat_tasks.total }} · 失败 {{ detail.threat_tasks.failed }}</p>
     <p v-if="detail.state.phase===3 && detail.coverage_ready===false && detail.state.status==='running'">正在准备代码审阅台账，完成后自动加载。</p>
