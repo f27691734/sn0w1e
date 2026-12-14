@@ -144,3 +144,52 @@ def test_valid_json_with_invalid_envelope_is_not_reported_as_invalid_json():
     summary = response_summary({"status_code": 200, "body": "[]"})
     assert summary["response_json_valid"] is True
     assert summary["response_envelope_valid"] is False
+
+
+@pytest.mark.parametrize("protocol", ["native", "json_actions"])
+def test_bad_final_submission_can_resume_with_drafts(repository, client, monkeypatch, protocol):
+    from app.security_agent.models import ArtifactRecord
+    attempts = []
+
+    def corrupt_once(result, initial, messages):
+        if initial.get("task") or result.tool_calls:
+            return result
+        assert messages[-1]["role"] == "user"
+        hint = json.loads(messages[-1]["content"].splitlines()[-1])
+        if protocol == "json_actions":
+            hint = hint["submission"]
+        assert set(hint["artifact_paths"]) == set(json.loads(result.content)["artifact_paths"])
+        attempts.append(hint)
+        if len(attempts) == 1:
+            return result.model_copy(update={"content": '{"PRIVATE_KEY":"PRIVATE_VALUE"}'})
+        return result.model_copy(update={"content": json.dumps(hint)})
+
+    model, _ = wire_phase1(protocol, corrupt_once)
+    identifier, _ = start_phase1(repository, model)
+    prefix = "/api/v1/security-agent/operations/" + identifier
+    state = drain(repository, identifier, model, count=500)
+    assert state.error_code == "stage_submission_invalid"
+    # Reproduce an earlier model failure retained for the same session.
+    from app.security_agent.observability.events import event
+    with repository[0].begin() as session:
+        event(session, state, "model_call_failed", {"cause": "ValidationError"})
+    query = select(ArtifactRecord).where(ArtifactRecord.operation_id == identifier)
+    with repository[0]() as session:
+        work = session.scalar(select(WorkItem).where(WorkItem.operation_id == identifier))
+        children = copy.deepcopy(work.recon_state["tasks"])
+        drafts = {row.id for row in session.scalars(query) if row.status == "draft"}
+        assert len(drafts) == 5
+    detail = client.get(prefix).json()["data"]
+    assert detail["can_retry_synthesis"] and detail["model_failure"] is None
+    assert "PRIVATE" not in str(detail["submission_failure"])
+    assert {"field": "artifact_paths", "type": "missing"} in detail["submission_failure"]["issues"]
+    monkeypatch.setattr("app.security_agent.api.configured_model", lambda *args: model)
+    assert client.post(prefix + "/retry-synthesis").status_code == 202
+    assert client.post(prefix + "/retry-synthesis").status_code == 409
+    state = drain(repository, identifier, model, count=500)
+    assert state.status == "phase_1_completed", state.error_code
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    with repository[0]() as session:
+        work = session.scalar(select(WorkItem).where(WorkItem.operation_id == identifier))
+        assert work.recon_state["tasks"] == children
+        assert {row.id for row in session.scalars(query) if row.status == "validated"} == drafts

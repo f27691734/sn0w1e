@@ -196,6 +196,29 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             ),
         )
 
+    def submission_hint(self, state):
+        # Use the frozen contract and persisted drafts, never model-provided paths.
+        if (not self.workspace or self.output_schema or int(state.phase) != 1
+                or not self.workspace.work.recon_state.get("profile")
+                or self.workspace.execution.repair_count):
+            return None
+        paths = [item.path for item in self.workspace.contract.required_artifacts]
+        writer = self.workspace.writer()
+        if not all(writer.latest(path) is not None for path in paths):
+            return None
+        payload = StageSubmission(
+            operation_id=state.operation_id, session_id=state.session_id,
+            phase=state.phase, simulation=self.operation.identity.simulation,
+            artifact_paths=paths,
+        ).model_dump(mode="json")
+        if getattr(self.model, "tool_protocol", "native") == "json_actions":
+            payload = {"action": "submit_artifacts", "submission": payload}
+        return {"role": "user", "content": (
+            "项目画像和必需草稿已保存，尚未校验。如已写完，请仅返回以下 JSON 请求校验，"
+            "不要添加说明或重复写入。若仍需补写，追加须使用当前版本的哈希。\n"
+            + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        )}
+
     def infer(self, channels):
         self.check_active()
         state = SessionState.model_validate(channels["session"])
@@ -205,6 +228,9 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         definitions = self.tools.definitions(state.phase)
         measure = getattr(self.model, "measure", wire_size)
         # Also applies when resuming an oversized checkpoint from older releases.
+        hint = self.submission_hint(state)
+        if hint:
+            messages.append(hint)
         reduce_history(messages, measure(messages, definitions), self.policy.context_bytes, self.observe)
         started = time.monotonic()
         response = self.model.complete(
@@ -214,6 +240,8 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             self.reserve,
             self.observe,
         )
+        if hint:
+            messages = messages[:-1]  # Transient control message, not repeated in the checkpoint.
         state = SessionState.model_validate(
             {
                 **state.model_dump(),
@@ -360,15 +388,26 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             result = StageSubmission.model_validate_json(
                 json_payload(channels["model_output"].get("content") or "")
             )
-            if (
-                result.operation_id != state.operation_id
-                or result.session_id != state.session_id
-                or result.phase != state.phase
-                or result.simulation != self.operation.identity.simulation
-            ):
-                raise ValueError()
-        except Exception:
+        except ValidationError as exc:
+            # Never publish arbitrary model values or unknown JSON keys.
+            issues = []
+            for item in exc.errors(include_input=False, include_url=False)[:8]:
+                field = next(iter(item["loc"]), None)
+                issues.append({"field": field if field in StageSubmission.model_fields else "submission",
+                               "type": item["type"]})
+            self.observe("stage_submission_rejected", {"issues": issues})
             raise AgentError("stage_submission_invalid") from None
+        mismatches = [
+            key for key, expected in (
+                ("operation_id", state.operation_id), ("session_id", state.session_id),
+                ("phase", state.phase), ("simulation", self.operation.identity.simulation),
+            ) if getattr(result, key) != expected
+        ]
+        if mismatches:
+            self.observe("stage_submission_rejected", {"issues": [
+                {"field": field, "type": "scope_mismatch"} for field in mismatches
+            ]})
+            raise AgentError("stage_submission_invalid")
         state = SessionState.model_validate(
             {**state.model_dump(), "submission": result}
         )

@@ -28,7 +28,7 @@ function modelFailureHint(failure: Record<string, unknown>) {
   if (failure.cause === 'StreamError') return '流式响应不完整或格式异常。'
   return '模型调用失败，请查看下方诊断。'
 }
-const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
+const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean;submission_failure?:{issues:{field:string;type:string}[]}|null; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
 const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const revision = ref(0)
 const tasksRevision = ref(0)
@@ -206,6 +206,10 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <p>{{ detail.context_usage.protocol }} · 消息 {{ detail.context_usage.message_bytes }} B · 工具定义 {{ detail.context_usage.definition_bytes }} B · 协议封装 {{ detail.context_usage.envelope_bytes }} B</p>
       <p v-if="detail.context_usage.remaining_bytes < 0">超出 {{ -detail.context_usage.remaining_bytes }} B，请求在发送前被拒绝。延长网络超时无法解除此限制。</p>
     </details>
+    <div v-if="detail.state.error_code==='stage_submission_invalid'" role="alert">
+      <p>阶段提交清单格式或任务标识校验失败，尚未进入本次文档校验。已保存的草稿仍可查看。</p>
+      <p v-for="(issue,i) in detail.submission_failure?.issues" :key="i">{{ issue.field }} · {{ issue.type }}</p>
+    </div>
     <p v-if="detail.model_failure && detail.state.error_code==='model_request_failed'" role="alert">
       {{ modelFailureHint(detail.model_failure) }}
     </p>
@@ -222,7 +226,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     <p class="subtitle">信息收集 → 威胁面分析 → 代码调查。候选、未解析路径和覆盖缺口分别保留；覆盖完成不代表没有漏洞，最终裁决属于人工。</p>
     <el-alert v-if="detail.state.error_code" :title="detail.state.error_code" type="warning" :closable="false" />
     <div class="actions">
-      <el-button v-if="writable && detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">重试主汇总调用（保留子任务）</el-button>
+      <el-button v-if="writable && detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">{{ detail.state.error_code==='stage_submission_invalid' ? '重试阶段提交（保留草稿和子任务）' : '重试主汇总调用（保留子任务）' }}</el-button>
       <el-button v-if="writable && detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>
       <a href="#report">审核与报告</a>
       <a href="#artifacts">阶段产物</a>

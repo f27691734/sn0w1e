@@ -136,7 +136,15 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     response.headers["Cache-Control"] = "no-store"
     completed = state.status in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}
     from .phase1.synthesis_retry import available
-    failure = _last_model_failure(session, work)
+    failure = (_last_model_failure(session, work) if state.error_code in {
+        "model_request_failed", "model_context_budget_exhausted"
+    } else None)
+    submission_failure = None
+    if work and state.error_code == "stage_submission_invalid":
+        submission_failure = session.scalar(select(Event.payload).where(
+            Event.operation_id == row.id, Event.session_id == work.session_id,
+            Event.kind == "stage_submission_rejected", Event.private.is_(False),
+        ).order_by(Event.id.desc()).limit(1))
     budget = session.scalar(select(Event).where(
         Event.operation_id == row.id, Event.phase == int(state.phase),
         Event.kind.in_(("context_measured", "model_call_failed")),
@@ -155,6 +163,7 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
         "coverage_ready": bool(work.audit_state.get("input_ref")) if int(state.phase)==3 else False,
         "profile_saved": bool(work.recon_state.get("profile")) if int(state.phase) == 1 else None,
         "context_usage": budget.payload if budget and "total_bytes" in budget.payload else None,
+        "submission_failure": submission_failure,
         "can_retry_synthesis": available(state, work, failure), "model_failure": failure,
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,

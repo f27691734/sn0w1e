@@ -14,9 +14,14 @@ def _can_reduce(work):
 
 
 def available(state, work, failure=None):
+    submission_retry = (
+        int(state.phase) == 1 and state.error_code == "stage_submission_invalid"
+        and work and work.checkpoint and work.recon_state.get("profile")
+        and not work.artifact_state.get("repair_count")
+    )
     if not (
         work and work.status == "failed" and state.status == "failed"
-        and state.error_code in {"model_request_failed", "model_context_budget_exhausted"}
+        and (submission_retry or state.error_code in {"model_request_failed", "model_context_budget_exhausted"})
         and not work.artifact_state.get("blocked")
         and state.model_attempts < state.request.policy.max_model_attempts
         and work.active_seconds < state.request.policy.max_session_seconds
