@@ -81,6 +81,22 @@ def preflight(root, install, guard=None):
 
 
 def invoke(home, install, token, label, title, help_text, session=None, monitor=None):
+    if session:
+        prompt = "仅回复上一轮会议记录的标题原文，不要引号，不要其他内容。"
+    else:
+        prompt = (
+            f"以下为虚构会议记录。标题为 {title}。事项一：整理书架。事项二：预订会议室。"
+            "只返回 JSON 对象，title 是标题原文，count 是事项数（整数）。不要访问文件或使用工具。"
+        )
+    result = exchange(home, install, token, label, prompt, help_text, session, monitor)
+    check = Stream()
+    check.answer = result["answer"]
+    check.validate(title, resume=bool(session))
+    return result
+
+
+def exchange(home, install, token, label, prompt, help_text, session=None, monitor=None):
+    """One tool-free invocation. A caller must validate the business response."""
     env = environment(home, install)
     if token is None:
         # Preserve the CLI's authenticated HOME but keep A/B working dirs separate.
@@ -105,12 +121,6 @@ def invoke(home, install, token, label, title, help_text, session=None, monitor=
         cmd.append("--include-partial-messages")
     if session:
         cmd.extend(["--resume", session])
-        prompt = "仅回复上一轮会议记录的标题原文，不要引号，不要其他内容。"
-    else:
-        prompt = (
-            f"以下为虚构会议记录。标题为 {title}。事项一：整理书架。事项二：预订会议室。"
-            "只返回 JSON 对象，title 是标题原文，count 是事项数（整数）。不要访问文件或使用工具。"
-        )
     stats = {}
     def notify(kind):
         emit(step=label, first_event=kind)
@@ -131,7 +141,8 @@ def invoke(home, install, token, label, title, help_text, session=None, monitor=
             timeout=monitor.timeout if monitor else 180,
             idle=monitor.idle if monitor else 90,
         )
-        seen.validate(title, resume=bool(session))
+        if seen.answer is None:
+            raise Failure("missing_result")
         if not seen.session:
             raise Failure("no_session_id")
         if session and seen.session != session:

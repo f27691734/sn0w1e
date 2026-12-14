@@ -20,3 +20,8 @@ verification-operator-token.txt
 /compose.storage.yaml
 /data/
 /manage.sh.before-project-storage
+
+# Private standalone review runtime data
+/backend/sn0w1e_runtime/reports/
+/backend/sn0w1e_runtime/vendor/
+/backend/r3-state/

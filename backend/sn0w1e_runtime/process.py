@@ -83,12 +83,16 @@ def run(argv, env, cwd, stats, cancelled, stream=None, prompt="", timeout=30, id
         try:
             sel.register(proc.stdout, selectors.EVENT_READ)
             sel.register(proc.stderr, selectors.EVENT_READ)
-            # The two synthetic prompts fit in a single pipe write.
-            try:
-                proc.stdin.write(prompt.encode())
+            # Multiplex input too: an early warning or a stalled reader must not
+            # bypass the deadline while a multi-byte prompt fills the pipe.
+            pending = memoryview(prompt.encode())
+            if len(pending) > 65536:
+                raise Failure("prompt_limit")
+            if pending:
+                os.set_blocking(proc.stdin.fileno(), False)
+                sel.register(proc.stdin, selectors.EVENT_WRITE)
+            else:
                 proc.stdin.close()
-            except BrokenPipeError:
-                pass
             while sel.get_map() or proc.poll() is None:
                 now = time.monotonic()
                 if cancelled():
@@ -103,6 +107,18 @@ def run(argv, env, cwd, stats, cancelled, stream=None, prompt="", timeout=30, id
                     )
                     sample = now + 0.5
                 for key, _ in sel.select(0.1):
+                    if key.fileobj is proc.stdin:
+                        try:
+                            sent = os.write(key.fd, pending[:4096])
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            raise Failure("input_incomplete") from None
+                        pending = pending[sent:]
+                        if not pending:
+                            sel.unregister(proc.stdin)
+                            proc.stdin.close()
+                        continue
                     chunk = os.read(key.fd, 65536)
                     if not chunk:
                         sel.unregister(key.fileobj)

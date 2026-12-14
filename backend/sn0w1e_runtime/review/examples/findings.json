@@ -1,0 +1,19 @@
+{
+  "schema_version":"1","redacted":true,"project":"DEMO","snapshot":"build-42","source":"synthetic-v1",
+  "findings":[
+    {"id":"F01","title":"导出记录含未脱敏的联系字段","cwe":"CWE-532","severity":"medium",
+     "summary":"既有报告称，发布构建的导出日志保留了政策要求遮蔽的字段。",
+     "evidence":[
+       {"id":"E1","kind":"policy","snapshot":"build-42","summary":"适用的日志规范规定，此字段不得以原值落盘。"},
+       {"id":"E2","kind":"observation","snapshot":"build-42","summary":"此前的日志验收记录注明，导出任务写入了未遮蔽字段；原值已经移除。","location":{"path":"records/export.txt","start":12,"end":14}},
+       {"id":"E3","kind":"control","snapshot":"build-42","summary":"配置审查记录显示，导出任务在本构建未启用统一遮蔽器。"}]},
+    {"id":"F02","title":"历史报告称普通成员具备审批权限","cwe":"CWE-863","severity":"high",
+     "summary":"两份材料对同一构建的审批结果存在分歧，等待负责人裁定。",
+     "evidence":[
+       {"id":"M1","kind":"policy","snapshot":"build-42","summary":"批准的角色矩阵限定仅主管能完成审批。"},
+       {"id":"M2","kind":"observation","snapshot":"build-42","summary":"初次验收表记载普通成员审批成功。"},
+       {"id":"M3","kind":"observation","snapshot":"build-42","summary":"同一次审批的最终流水复核为拒绝，未形成审批决定。"}]},
+    {"id":"F03","title":"旧工单记录资源释放后使用","cwe":"CWE-416","severity":"unknown",
+     "summary":"只有旧工单标题，尚未移交脱敏材料。","evidence":[]}
+  ]
+}

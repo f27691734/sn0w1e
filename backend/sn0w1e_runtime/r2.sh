@@ -50,6 +50,11 @@ args=()
 case "$action" in
   start|resume|retry)
     [[ "$cac" == /* && -d "$cac" && ! -L "$cac" && "$cac" != *,* ]] || fail 'Set R0_CAC_DIR'
+    for n in {1..6}; do
+      if ! docker inspect --type container "$name" >/dev/null 2>&1; then break; fi
+      [[ $n != 6 ]] || fail '本目录仍有任务运行或容器正在退出，请稍后用 list 或 status 查询。无需删除容器。'
+      sleep 1
+    done
     opts+=(--tmpfs /home/runner/codeagentcli/temp:rw,nosuid,nodev,size=256m,mode=1777
            --tmpfs /home/runner/.cache:rw,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700
            --network "${R2_NETWORK:-bridge}" --name "$name" --label "sn0w1e.r2.root=$key"
