@@ -1,0 +1,43 @@
+name: Export official Python 3.12.16 image for offline use
+on:
+  push:
+    branches: [release/python-3.12.16-trixie-amd64]
+    paths: [.github/workflows/python-image-export.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Export and check the pinned Linux amd64 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=docker.io/library/python@sha256:b6c8b3cdda79aab46623f5a2c4a2262cc0f01d430dd5aab7f704c6f39d4bb1ba
+          image=python:3.12-trixie
+          file=python-3.12-trixie-linux-amd64.tar.gz
+          docker pull --platform linux/amd64 "$ref"
+          docker tag "$ref" "$image"
+          docker save "$image" | gzip -1 > "$file"
+          docker load -i "$file"
+          test "$(docker image inspect "$image" --format '{{.Id}}')" = sha256:4b502419f19b8e1b9add8c2d6a9d86bd06afac0e1b9ec379fdd53b588a5b3a12
+          docker run --rm --network none --user 10001:10001 "$image" sh -ec '
+            test "$(uname -m)" = x86_64
+            test "$(python3 --version)" = "Python 3.12.16"
+            git --version
+            command -v bash
+          '
+          sha256sum "$file" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload only to the designated draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=python-3.12.16-trixie-amd64
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" python-3.12-trixie-linux-amd64.tar.gz SHA256SUMS
