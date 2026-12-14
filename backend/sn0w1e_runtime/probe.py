@@ -82,7 +82,11 @@ def preflight(root, install):
 
 def turn(home, install, token, label, title, help_text, session=None):
     env = environment(home, install)
-    env["X_AUTH_TOKEN"] = token
+    if token is None:
+        # Preserve the CLI's authenticated HOME but keep A/B working dirs separate.
+        env["HOME"] = "/home/runner"
+    else:
+        env["X_AUTH_TOKEN"] = token
     cmd = [
         install / "codeagent",
         "-p",
@@ -118,7 +122,7 @@ def turn(home, install, token, label, title, help_text, session=None):
             stats,
             lambda: STOP,
             seen,
-            prompt,
+            prompt + "\n",
             timeout=180,
             idle=90,
         )
@@ -163,7 +167,18 @@ def main():
         with tempfile.TemporaryDirectory(prefix="r0-") as name:
             root = Path(name)
             help_text = preflight(root, install)
-            if mode != "check":
+            if mode != "check" and os.environ.get("R0_AUTH") == "cac":
+                cac = Path("/home/runner/.cac")
+                if not any(row.split()[4] == str(cac) for row in Path("/proc/self/mountinfo").read_text().splitlines()):
+                    raise Failure("cac_mount_missing")
+                meta = cac.stat()
+                if meta.st_uid != os.getuid() or meta.st_mode & 0o777 != 0o700:
+                    raise Failure("cac_permissions_invalid")
+                if not os.access(cac, os.R_OK | os.W_OK | os.X_OK) or not any(cac.iterdir()):
+                    raise Failure("cac_empty_or_inaccessible")
+                emit(auth="cac", shared_login=True, isolated_workdirs=True)
+                exercise(mode, root, install, None, help_text)
+            elif mode != "check":
                 if b"X_AUTH_TOKEN" not in help_text:
                     raise Failure("token_env_unconfirmed")
                 token = sys.stdin.readline(16385).strip()

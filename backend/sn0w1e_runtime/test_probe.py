@@ -118,7 +118,13 @@ class Runtime(unittest.TestCase):
             self.assertNotIn("POSTGRES_PASSWORD", e)
             self.assertNotIn("X_AUTH_TOKEN", e)
 
+    def test_shared_login(self):
+        self.simulate_sessions(None)
+
     def test_two_sessions(self):
+        self.simulate_sessions("synthetic-secret")
+
+    def simulate_sessions(self, token):
         with (
             tempfile.TemporaryDirectory() as d,
             patch.dict(os.environ, POSTGRES_PASSWORD="private"),
@@ -126,7 +132,12 @@ class Runtime(unittest.TestCase):
         ):
             root = Path(d)
             fake = root / "codeagent"
-            fake.write_text(FAKE)
+            script = FAKE
+            if token is None:
+                script = script.replace('assert os.environ["X_AUTH_TOKEN"]=="synthetic-secret"',
+                    'assert "X_AUTH_TOKEN" not in os.environ and Path.home()==Path("/home/runner")')
+                script = script.replace("Path.home()/sid", "Path.cwd()/sid")
+            fake.write_text(script)
             fake.chmod(0o700)
 
             # Invoke the synthetic program via Python on noexec tmpfs.
@@ -139,7 +150,7 @@ class Runtime(unittest.TestCase):
                 patch("probe.run", simulate),
             ):
                 help_text = preflight(root, root)
-                exercise("sessions", root, root, "synthetic-secret", help_text)
+                exercise("sessions", root, root, token, help_text)
             data = output.getvalue()
             self.assertNotIn("synthetic-secret", data)
             self.assertEqual(data.count('"group_released": true'), 4)

@@ -27,6 +27,17 @@ case "$mode" in
   test) docker run "${opts[@]}" "$id" python3 -B -m unittest -v test_probe ;;
   check) run_probe </dev/null ;;
   *)
+    if [[ -n ${R0_CAC_DIR:-} ]]; then
+      cac=$R0_CAC_DIR
+      if [[ $cac != /* || $cac == *,* || ! -d $cac || -L $cac ||
+            $(stat -c '%a' -- "$cac") != 700 ]]; then
+        echo 'R0_CAC_DIR must be an absolute private directory (uid 10001, mode 700)' >&2
+        exit 2
+      fi
+      opts+=(--mount "type=bind,source=$cac,target=/home/runner/.cac" -e R0_AUTH=cac)
+      run_probe </dev/null
+      exit 0
+    fi
     set +x
     unset r0_secret
     read -rsp '临时 X_AUTH_TOKEN（不回显，仅本次使用）: ' r0_secret </dev/tty
