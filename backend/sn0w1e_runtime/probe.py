@@ -80,7 +80,7 @@ def preflight(root, install):
     return help_text
 
 
-def turn(home, install, token, label, title, help_text, session=None):
+def invoke(home, install, token, label, title, help_text, session=None):
     env = environment(home, install)
     if token is None:
         # Preserve the CLI's authenticated HOME but keep A/B working dirs separate.
@@ -131,7 +131,12 @@ def turn(home, install, token, label, title, help_text, session=None):
             raise Failure("no_session_id")
         if session and seen.session != session:
             raise Failure("resume_id_mismatch")
-        return seen.session
+        return {
+            "session": seen.session,
+            "answer": seen.answer,
+            "usage": seen.usage,
+            "stats": stats,
+        }
     finally:
         emit(
             step=label,
@@ -141,6 +146,10 @@ def turn(home, install, token, label, title, help_text, session=None):
             home_bytes=disk_bytes(home),
             **stats,
         )
+
+
+def turn(*args, **kwargs):
+    return invoke(*args, **kwargs)["session"]
 
 
 def exercise(mode, root, install, token, help_text):
@@ -153,6 +162,17 @@ def exercise(mode, root, install, token, help_text):
             raise Failure("session_collision")
         turn(root / "a", install, token, "A_resume", a, help_text, first)
         turn(root / "b", install, token, "B_resume", b, help_text, second)
+
+
+def check_login_mount():
+    cac = Path("/home/runner/.cac")
+    if not any(row.split()[4] == str(cac) for row in Path("/proc/self/mountinfo").read_text().splitlines()):
+        raise Failure("cac_mount_missing")
+    meta = cac.stat()
+    if meta.st_uid != os.getuid() or meta.st_mode & 0o777 != 0o700:
+        raise Failure("cac_permissions_invalid")
+    if not os.access(cac, os.R_OK | os.W_OK | os.X_OK) or not any(cac.iterdir()):
+        raise Failure("cac_empty_or_inaccessible")
 
 
 def main():
@@ -168,14 +188,7 @@ def main():
             root = Path(name)
             help_text = preflight(root, install)
             if mode != "check" and os.environ.get("R0_AUTH") == "cac":
-                cac = Path("/home/runner/.cac")
-                if not any(row.split()[4] == str(cac) for row in Path("/proc/self/mountinfo").read_text().splitlines()):
-                    raise Failure("cac_mount_missing")
-                meta = cac.stat()
-                if meta.st_uid != os.getuid() or meta.st_mode & 0o777 != 0o700:
-                    raise Failure("cac_permissions_invalid")
-                if not os.access(cac, os.R_OK | os.W_OK | os.X_OK) or not any(cac.iterdir()):
-                    raise Failure("cac_empty_or_inaccessible")
+                check_login_mount()
                 emit(auth="cac", shared_login=True, isolated_workdirs=True)
                 exercise(mode, root, install, None, help_text)
             elif mode != "check":
