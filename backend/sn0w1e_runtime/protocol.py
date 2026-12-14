@@ -31,13 +31,14 @@ def decode(raw):
 
 def category(raw):
     text = raw.lower()
-    if any(
+    if re.search(rb"(?<![a-z0-9-])401(?![a-z0-9-])", text) or any(
         s in text
         for s in (
             b"unauthorized",
             b"not logged in",
             b"authentication",
-            b"401",
+            b"please log in",
+            b"login required",
             b"invalid api key",
         )
     ):

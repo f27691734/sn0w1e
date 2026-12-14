@@ -130,7 +130,7 @@ class Workflow:
         status = state["status"]
         if status == "running":
             try:
-                with exclusive(self.root):
+                with exclusive(self.folder):
                     if self.inspect()["status"] == "running":
                         status = "uncertain"
                     else:
@@ -141,40 +141,60 @@ class Workflow:
         return dict(task=self.task, status=status, completed=len(state["receipts"]),
                     total=len(STAGES), events=state["events"])
 
+    def recover(self, state, action, runtime):
+        raise Failure("unconfirmed_call_no_replay")
+
     def execute(self, action, runtime, step=False):
         with exclusive(self.root):
-            if action == "start" and not self.folder.exists():
-                self.folder.mkdir(mode=0o700)
-                sync_dir(self.root)
-                self.save(dict(version=1, task=self.task, title=secrets.token_hex(8),
-                               receipts=[], events=[]), "ready")
-            state = self.inspect()
-            self.materialize(state, True)
-            if state["status"] in ("running", "blocked"):
-                raise Failure("unconfirmed_call_no_replay")
-            if state["status"] == "completed":
-                return self.status()
-            if action == "start" and state["receipts"]:
-                return self.status()
-            runtime.prepare()
-            while state["status"] != "completed":
-                i = len(state["receipts"])
-                stage = STAGES[i]
-                previous = state["receipts"][-1]["session"] if i else None
-                self.save(state, "running", stage=stage)
-                try:
-                    result = runtime.call(self.folder, stage, state["title"], previous)
-                    verify_receipt(result, state["title"], i, previous)
-                except Exception as exc:
-                    reason = str(exc) if isinstance(exc, Failure) else "runtime_error"
-                    self.save(state, "blocked", stage=stage, reason=reason)
-                    raise
-                result["sha256"] = digest(document(state["title"], i))
-                state["receipts"].append(result)
-                status = "completed" if len(state["receipts"]) == len(STAGES) else "ready"
-                self.save(state, status, stage=stage, usage=result["usage"],
-                          stats=result["stats"], sha256=result["sha256"])
-                self.materialize(state, True)
-                if step:
-                    break
+            try:
+                return self._locked(action, runtime, step)
+            finally:
+                if hasattr(runtime, "finish_budget"):
+                    runtime.finish_budget()
+
+    def _locked(self, action, runtime, step):
+        if (self.root / ".archive" / self.task).exists():
+            raise Failure("archived_task")
+        if action == "start" and not self.folder.exists():
+            self.folder.mkdir(mode=0o700)
+            sync_dir(self.root)
+            self.save(dict(version=1, task=self.task, title=secrets.token_hex(8),
+                           receipts=[], events=[]), "ready")
+        state = self.inspect()
+        self.materialize(state, True)
+        if action == "retry" and state["status"] not in ("blocked", "running"):
+            raise Failure("retry_not_applicable")
+        if state["status"] in ("running", "blocked"):
+            state = self.recover(state, action, runtime)
+        if state["status"] == "completed":
             return self.status()
+        if action == "start" and state["receipts"]:
+            return self.status()
+        with exclusive(self.folder):
+            runtime.prepare()
+            return self._stages(state, runtime, step)
+
+    def _stages(self, state, runtime, step):
+        while state["status"] != "completed":
+            i = len(state["receipts"])
+            stage = STAGES[i]
+            previous = state["receipts"][-1]["session"] if i else None
+            if hasattr(runtime, "before_stage"):
+                runtime.before_stage(stage)
+            self.save(state, "running", stage=stage)
+            try:
+                result = runtime.call(self.folder, stage, state["title"], previous)
+                verify_receipt(result, state["title"], i, previous)
+            except Exception as exc:
+                reason = str(exc) if isinstance(exc, Failure) else "runtime_error"
+                self.save(state, "blocked", stage=stage, reason=reason)
+                raise
+            result["sha256"] = digest(document(state["title"], i))
+            state["receipts"].append(result)
+            status = "completed" if len(state["receipts"]) == len(STAGES) else "ready"
+            self.save(state, status, stage=stage, usage=result["usage"],
+                      stats=result["stats"], sha256=result["sha256"])
+            self.materialize(state, True)
+            if step:
+                break
+        return self.status()

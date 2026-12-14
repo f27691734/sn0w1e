@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import resource
 import selectors
 import signal
 import subprocess
@@ -69,6 +70,7 @@ def run(argv, env, cwd, stats, cancelled, stream=None, prompt="", timeout=30, id
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
         raise Failure("subreaper_unavailable")
     with selectors.DefaultSelector() as sel:
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
@@ -132,6 +134,9 @@ def run(argv, env, cwd, stats, cancelled, stream=None, prompt="", timeout=30, id
             stats["group_released"] = terminate(proc)
             for pipe in (proc.stdin, proc.stdout, proc.stderr):
                 pipe.close()
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            stats["cpu_ms"] = round(1000 * (after.ru_utime + after.ru_stime
+                                            - before.ru_utime - before.ru_stime))
             stats.update(
                 exit_code=proc.poll(),
                 elapsed_ms=round((time.monotonic() - start) * 1000),

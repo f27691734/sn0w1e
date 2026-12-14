@@ -53,7 +53,7 @@ def environment(home, install):
     )
 
 
-def preflight(root, install):
+def preflight(root, install, guard=None):
     env = environment(root / "check", install)
     cli = install / "codeagent"
     if os.getuid() == 0:
@@ -61,11 +61,11 @@ def preflight(root, install):
     if not os.access(cli, os.X_OK):
         raise Failure("cli_unavailable")
     stats = {}
-    version = run([cli, "--version"], env, root, stats, lambda: STOP)
+    version = run([cli, "--version"], env, root, stats, guard or (lambda: STOP))
     match = re.search(rb"\b\d+\.\d+\.\d+\.\d+\b", version)
     if not match:
         raise Failure("unrecognized_version")
-    help_text = run([cli, "--help"], env, root, stats, lambda: STOP)
+    help_text = run([cli, "--help"], env, root, stats, guard or (lambda: STOP))
     missing = [flag for flag in FLAGS if flag.encode() not in help_text]
     emit(
         step="preflight",
@@ -80,7 +80,7 @@ def preflight(root, install):
     return help_text
 
 
-def invoke(home, install, token, label, title, help_text, session=None):
+def invoke(home, install, token, label, title, help_text, session=None, monitor=None):
     env = environment(home, install)
     if token is None:
         # Preserve the CLI's authenticated HOME but keep A/B working dirs separate.
@@ -112,7 +112,12 @@ def invoke(home, install, token, label, title, help_text, session=None):
             "只返回 JSON 对象，title 是标题原文，count 是事项数（整数）。不要访问文件或使用工具。"
         )
     stats = {}
-    seen = Stream(notify=lambda k: emit(step=label, first_event=k))
+    def notify(kind):
+        emit(step=label, first_event=kind)
+        if monitor:
+            monitor.log("first_event", stage=label, kind=kind)
+
+    seen = Stream(notify=notify)
     emit(step=label, status="starting")
     try:
         run(
@@ -120,11 +125,11 @@ def invoke(home, install, token, label, title, help_text, session=None):
             env,
             home / "work",
             stats,
-            lambda: STOP,
+            monitor.guard if monitor else lambda: STOP,
             seen,
             prompt + "\n",
-            timeout=180,
-            idle=90,
+            timeout=monitor.timeout if monitor else 180,
+            idle=monitor.idle if monitor else 90,
         )
         seen.validate(title, resume=bool(session))
         if not seen.session:
@@ -138,12 +143,14 @@ def invoke(home, install, token, label, title, help_text, session=None):
             "stats": stats,
         }
     finally:
+        if monitor:
+            monitor.log("process_exit", stage=label, usage=seen.usage, **stats)
         emit(
             step=label,
             events=seen.counts,
             session_seen=bool(seen.session),
             usage=seen.usage or None,
-            home_bytes=disk_bytes(home),
+            home_bytes=None if monitor else disk_bytes(home),
             **stats,
         )
 
