@@ -74,7 +74,7 @@ def estimate(model, counts):
 def metrics(session, identifier):
     rows = session.scalars(select(Event).where(
         Event.operation_id == identifier, Event.private.is_(False),
-        Event.kind.in_(["model_transport", "model_call_failed", "model_retry",
+        Event.kind.in_(["model_transport", "model_call_failed", "model_retry", "format_correction_scheduled",
                         "context_compacted", "tool_returned", "model_attempt_reserved",
                         "tool_repeated", "model_stream_progress", "context_measured"])
     ).order_by(Event.id).execution_options(yield_per=200))

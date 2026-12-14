@@ -1,6 +1,8 @@
 """Contract/metadata/reference checks; never claims semantic audit correctness."""
 import re
 
+from yaml import YAMLError
+
 from ..core.errors import AgentError
 from .contract_loader import load_yaml
 from .contracts import ArtifactMetadata, ValidationIssue
@@ -82,7 +84,7 @@ class ArtifactValidator:
                     or metadata.session_id != self.operation.session_id or metadata.simulation != self.operation.identity.simulation
                     or metadata.model_version != self.operation.identity.model):
                 raise ValueError()
-        except Exception:
+        except (AgentError, ValueError, YAMLError, RecursionError):
             issue("artifact_metadata_or_integrity_invalid")
             return tuple(issues), ()
         try:

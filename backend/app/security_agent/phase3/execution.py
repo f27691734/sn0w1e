@@ -114,6 +114,7 @@ def turn(state, work, workspace, repository, model, loader, reserve, active, buf
                         "task_id": str(task.id),
                         "kind": task.kind,
                         "error_code": exc.code,
+                        "validation_errors": getattr(exc, "validation_errors", ()),
                         "other_tasks_continue": True,
                     },
                 )

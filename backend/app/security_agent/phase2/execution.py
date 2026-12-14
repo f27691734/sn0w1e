@@ -82,6 +82,7 @@ def turn(state, work, workspace, tools, model, loader, reserve, active, buffer):
                     {
                         "task_id": str(task.id),
                         "error_code": exc.code,
+                        "validation_errors": getattr(exc, "validation_errors", ()),
                         "other_tasks_continue": True,
                     },
                 )

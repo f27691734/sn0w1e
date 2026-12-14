@@ -28,7 +28,7 @@ watch(()=>props.status,load,{immediate:true})
       </div>
       <p class="subtitle">收到 {{ data.totals.metered||0 }} 次完整用量 · 缓存命中 {{ data.totals.cached_tokens?.toLocaleString() ?? '—' }} Token · 未上报的用量不计入合计。</p>
       <p v-if="data.estimate">仅按已上报用量与当前单价估算 · {{ data.estimate.unavailable || (data.estimate.amount+' '+data.estimate.currency) }}</p>
-      <p>工具调用 {{ data.totals.tools||0 }} · 失败或拒绝 {{ data.totals.tool_failures||0 }} · 截断 {{ data.totals.truncated||0 }} · 重复 {{ data.totals.tool_repeated||0 }} · 模型重试 {{ data.totals.model_retry||0 }}</p>
+      <p>工具调用 {{ data.totals.tools||0 }} · 失败或拒绝 {{ data.totals.tool_failures||0 }} · 截断 {{ data.totals.truncated||0 }} · 重复 {{ data.totals.tool_repeated||0 }} · 传输重试 {{ data.totals.model_retry||0 }} · 已安排格式纠正 {{ data.totals.format_correction_scheduled||0 }}</p>
       <details><summary>按阶段查看统计与版本</summary>
         <p v-for="(v,k) in data.phases" :key="k">阶段 {{ k }} · 预留 {{ v.attempts||0 }} 次 · 工具 {{ v.tools||0 }} 次 · 累计压缩 {{ (v.bytes_saved||0).toLocaleString() }} B · 平均首片 {{ v.stream_starts ? Math.round(v.first_chunk_ms/v.stream_starts)+' ms':'—' }}</p>
         <p class="location">快照 {{ data.snapshot_sha256 }}</p>

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import logging
 from pathlib import Path, PurePosixPath
 import shutil
 from uuid import UUID
@@ -21,7 +22,7 @@ class ArtifactStore:
 
     def safe(self, *parts):
         path = self.root.joinpath(*map(str, parts))
-        if not path.is_relative_to(self.root):
+        if ".." in path.parts or not path.is_relative_to(self.root):
             raise AgentError("artifact_path_denied")
         for item in (path, *path.parents):
             if item.is_symlink():
@@ -44,12 +45,18 @@ class ArtifactStore:
         if not 0 < len(raw) <= MAX_ARTIFACT_BYTES:
             raise AgentError("artifact_size_limit")
         path = self.revision_path(operation, identifier, phase, logical)
+        self.stage_bytes(path, raw)
+        return hashlib.sha256(raw).hexdigest()
+
+    def stage_bytes(self, path, raw):
+        """Track only files created by this transaction, even on short writes."""
+        path = self.safe(*path.relative_to(self.root).parts)
         path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         with path.open("xb") as output:
-            output.write(raw)
-        path.chmod(0o600)
-        self.staged.append(path)
-        return hashlib.sha256(raw).hexdigest()
+            self.staged.append(path)
+            path.chmod(0o600)
+            if output.write(raw) != len(raw):
+                raise OSError("short write")
 
     def read(self, record):
         try:
@@ -63,7 +70,7 @@ class ArtifactStore:
             return raw
         except AgentError:
             raise
-        except Exception:
+        except (OSError, ValueError, TypeError):
             raise AgentError("artifact_integrity_failed") from None
 
     def bundle(self, manifest, records):
@@ -96,15 +103,21 @@ class ArtifactStore:
                     raise ValueError()
         except AgentError:
             raise
-        except Exception:
+        except (OSError, ValueError, TypeError):
             raise AgentError("artifact_manifest_integrity_failed") from None
 
     def rollback(self):
+        failed = []
         for path in reversed(self.staged):
-            if path.is_symlink():
-                path.unlink()
-            elif path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
-        self.staged.clear()
+            try:
+                if path.is_symlink():
+                    path.unlink()
+                elif path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as exc:
+                # Preserve the primary exception and still clean other revisions.
+                failed.append(path)
+                logging.getLogger(__name__).warning("Staged cleanup failed errno=%s", exc.errno)
+        self.staged[:] = reversed(failed)

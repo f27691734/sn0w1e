@@ -1,6 +1,18 @@
 # Phase 1：信息收集
 
-本批实现新任务书第二十六部分第四批。只收集声明性信息并由 LLM 研判项目画像；完成后停止，不进入 Phase 2 或漏洞识别。前序产物引擎和 Core 保留。
+Phase 1 只收集声明性信息，由 LLM 研判项目画像。五份产物和结构化结果通过校验后，编排器根据任务的 `execution_kind` 决定是否自动继续。
+
+## 任务范围与阶段衔接
+
+| 任务范围 | 通过各阶段校验后自动执行到 | 默认使用此范围的入口 |
+| --- | --- | --- |
+| `information_collection` | Phase 1 信息收集 | 已有快照创建任务 |
+| `threat_surface` | Phase 2 威胁面分析 | 需要显式指定 |
+| `full_audit` | Phase 3 代码调查 | 上传 ZIP |
+
+上传表单使用 `execution_scope`，后端将它保存为 `execution_kind`。已有快照创建任务时直接使用 `execution_kind`。阶段推进逻辑见 [advance_pipeline()](../../backend/app/security_agent/phase2/transition.py)。
+
+各阶段计划和验收记录描述当时的开发范围。后续开发以当前任务明确的范围、验收要求和停止条件为准。保留原任务书规定的安全边界、产物契约和人工审核权限。
 
 ## 实际流程
 
@@ -15,7 +27,9 @@ flowchart TD
     Main --> Profile[统一 Project Profile]
     Profile --> Writer[四份模型撰写Markdown和完整程序资产表]
     Writer --> Gate[Profile 任务 资产 契约 Manifest联合校验]
-    Gate --> Done[phase_1_completed 停止]
+    Gate -->|校验通过| Done[phase_1_completed]
+    Done -->|information_collection| EndPhase[本次任务完成]
+    Done -->|threat_surface 或 full_audit| NextPhase[进入 Phase 2]
     Tasks -->|单任务失败| Other[其余任务继续 最终暂停等待人工重试]
 ```
 
@@ -62,7 +76,14 @@ Git 是元数据收集的轻量子模块，没有独立 Git Agent。只使用快
 
 预处理先单独提交，下一次任务投递才调用模型。普通声明解析默认 60 秒，可通过 Operation policy.recon_metadata_seconds 在 10–120 秒内配置；达到时间限制仍保留所有资产和逐文件原因，但不能通过阶段完成门禁。普通语法不支持或语法错误作为明确未知记录，不假装解析成功。
 
-所有执行仍受全局模型调用数、每会话迭代/工具/上下文/输出、活动时间和修复次数限制。默认全局 192 次模型尝试、单会话 48 轮、96 KB 序列化上下文；它不等于模型真实 Token 数。超大仓库或极长历史可能先耗尽预算，必须显示暂停/失败及实际缺口。本批已回归 100 个 Java 文件，不能据此宣称无限规模或全框架语义覆盖。
+任务受模型调用次数、会话轮数、工具调用、上下文、输出、活动时间和修复次数限制。默认预算因入口而异。
+
+| 入口 | 全局模型尝试上限 | 单会话轮数上限 | 序列化上下文上限 |
+| --- | ---: | ---: | ---: |
+| [上传 ZIP](../../backend/app/security_agent/api.py) | 4096 | 128 | 128000 字节 |
+| [已有快照创建任务](../../backend/app/security_agent/core/state.py) | 192 | 48 | 96000 字节 |
+
+实际限制以任务保存的 `request.policy` 为准。上下文字节数与模型 Token 数计量方式不同。超大仓库或极长历史可能先耗尽预算，必须显示暂停或失败状态及实际缺口。100 个 Java 文件的回归结果不能外推到任意规模或所有框架。
 
 ## Project Profile 和五份文件
 
@@ -83,13 +104,14 @@ file-inventory.md 由模型调用受限的 `append_file_inventory` 分页生成�
 
 ## API 与开发运行
 
-新 API 默认 execution_kind=information_collection，继续不创建 ScanJob、不调用静态扫描。保留显式 core_probe / artifact_contract 开发探针。旧入口已在后续清理中删除；前端新建任务直接连接当前接口，未重写 Vue 主体或现有业务架构。
+两个入口都无需预先创建静态扫描任务。开发探针 `core_probe` 和 `artifact_contract` 需通过已有快照接口显式指定。
 
-沿用[开发运行说明](README.md)中的数据库、API 和独立 Worker，运行迁移 `alembic upgrade head`（0015）。Dockerfile 新增 Git / CA 依赖，之后制作离线部署包需要更新运行镜像；本批没有向用户环境部署。
+按[开发运行说明](README.md)启动数据库、API 和独立 Worker，迁移到当前 `alembic upgrade head`。以下上传示例显式限定在信息收集阶段。
 
 ```bash
 curl -fsS http://127.0.0.1:8090/api/v1/security-agent/uploads \
   -F project_name=phase1-demo -F execution_mode=model \
+  -F execution_scope=information_collection \
   -F trace_enabled=true -F archive=@project.zip
 ```
 
@@ -116,4 +138,4 @@ backend/.venv/bin/python scripts/test-security-agent-model.py \
 
 不支持原生工具时显式改为 json_actions。脚本只使用临时 SQLite/上传目录，不连接业务数据库；保留实际 Markdown 修订、Profile、子任务结果及脱敏交互回执。省略 archive 时使用合成项目。
 
-人工核对：模型确实参与子任务研判和主汇总，事实/推断/未知清晰，引用可定位，所有资产进入清单，正文无普通函数体和虚构漏洞。Phase 1 成功应停止在 phase_1_completed，不能自动开始威胁建模。四文件 A–E 漏洞发现验收留到 Phase 3，不在本批冒充完成。
+人工验收时，核对模型是否参与子任务研判和主汇总，事实、推断和未知项是否区分清楚，引用是否可定位，清单是否覆盖全部资产，正文是否排除了普通函数体和虚构漏洞。上述 `--scope information_collection` 用例成功时应停在 `phase_1_completed`。四文件 A–E 用例的漏洞发现质量需在 Phase 3 单独验收。

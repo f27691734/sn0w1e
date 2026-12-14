@@ -18,6 +18,10 @@ const warning = ref('')
 const busy = ref(false)
 const all = ref(false)
 const names: Record<string, string> = {
+  format_correction_scheduled: '已安排一次格式纠正', stage_submission_rejected: '提交清单未通过校验',
+  stage_submission_normalized: '提交清单格式已规范化', lease_expired: '后台任务租约已过期',
+  artifact_validation_requested: '开始校验阶段文档', artifact_manifest_validated: '阶段文档已通过校验',
+  recon_synthesis_retry_requested: '已提交主会话重试', synthesis_retry_requested: '已提交主会话重试',
   trace_rotated: '更新对话留存', human_decision: '人工审核', operation_owner:'项目归属',
   model_transport: '响应计量', tool_repeated: '工具参数重复', model_retry: '模型请求重试',
   model_stream_progress: '收到模型分片', model_stream_finished: '模型传输结束',
@@ -32,7 +36,7 @@ const names: Record<string, string> = {
 }
 const visible = computed(() => all.value ? rows.value : rows.value.filter(row => {
   if (row.kind === 'tool_returned') return !['complete','paginated'].includes(String(row.payload.status))
-  return !['model_transport','tool_requested','model_turn_returned','model_attempt_reserved','context_measured','checkpoint_saved'].includes(row.kind)
+  return !['trace_rotated','model_stream_progress','model_stream_finished','model_transport','tool_requested','model_turn_returned','model_attempt_reserved','context_measured','checkpoint_saved'].includes(row.kind)
 }))
 let request = 0
 let pending = false
@@ -80,6 +84,7 @@ watch(() => props.revision, () => {
       <summary>
         {{ new Date(row.created_at).toLocaleString() }} · 阶段 {{ row.phase }} · {{ names[row.kind] || row.kind }}
         {{ row.payload.tool_id || '' }} {{ row.payload.error_code || '' }}
+        <span v-if="row.payload.reason || row.payload.cause"> · {{ row.payload.reason || row.payload.cause }}</span>
         <span v-if="row.kind==='model_stream_progress'"> · {{ row.payload.chunks }} 个分片 · {{ row.payload.elapsed_ms }} ms</span>
         <span v-if="row.kind==='model_stream_finished'"> · {{ row.payload.transport }} · {{ row.payload.body_complete ? '接收完整' : '未完整接收' }}</span>
         <span v-if="row.payload.completed != null"> {{ row.payload.completed }}/{{ row.payload.total }}</span>

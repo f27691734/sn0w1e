@@ -29,9 +29,7 @@ class ReconWorkspace:
         raw=json.dumps(cache,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
         if len(raw)>32*1024*1024:raise AgentError('recon_catalogue_size_limit')
         identifier=uuid4();path=self.store.safe(str(self.operation.operation_id),'recon',str(identifier)+'.json')
-        path.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
-        with path.open('xb') as output:output.write(raw)
-        path.chmod(0o600);self.store.staged.append(path)
+        self.store.stage_bytes(path, raw)
         tasks=[];start=0;size=0;kind=None
         target=min(6000,max(1500,self.operation.request.policy.tool_result_bytes//2))
         for index,fact in enumerate(cache['facts']):
@@ -60,7 +58,7 @@ class ReconWorkspace:
             if hashlib.sha256(raw).hexdigest()!=ref.sha256:raise ValueError()
             cache=ReconCatalogue.model_validate_json(raw).model_dump(mode="json")
             if cache['operation_id']!=str(self.operation.operation_id) or cache['snapshot_sha256']!=self.operation.snapshot_sha256:raise ValueError()
-        except Exception:raise AgentError('recon_catalogue_integrity_failed') from None
+        except (OSError, ValueError, KeyError, TypeError):raise AgentError('recon_catalogue_integrity_failed') from None
         self._cache=cache;return cache
 
     def active_task(self):return next((task for task in self.state.tasks if task.status in {'pending','running'}),None)

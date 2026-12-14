@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,19 +34,26 @@ class LocalStorage:
         temporary = self.path(f".{key}.part")
         digest = hashlib.sha256()
         size = 0
+        created = False
         try:
             with temporary.open("xb") as output:
+                created = True
                 while chunk := source.read(256 * 1024):
                     size += len(chunk)
                     if size > MAX_UPLOAD_BYTES:
                         raise UploadError("ZIP exceeds 32 MiB.")
                     digest.update(chunk)
-                    output.write(chunk)
+                    if output.write(chunk) != len(chunk):
+                        raise OSError("short write")
             if not size:
                 raise UploadError("ZIP is empty.")
             temporary.replace(self.path(key))
         finally:
-            temporary.unlink(missing_ok=True)
+            if created:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError as cleanup:
+                    logging.getLogger(__name__).warning("Temporary upload cleanup failed errno=%s", cleanup.errno)
         return StoredZip(key, size, digest.hexdigest())
 
     def delete(self, key: str) -> None:

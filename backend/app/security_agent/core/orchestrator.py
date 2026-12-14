@@ -1,5 +1,7 @@
 """Fenced graph turns and artifact gates; no automatic product-phase execution."""
 import time
+from billiard.exceptions import SoftTimeLimitExceeded
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..artifacts.contracts import ArtifactContractError
 from ..artifacts.store import ArtifactStore
@@ -9,7 +11,7 @@ from ..models import Operation, WorkItem
 from ..observability.events import EventBuffer, event
 from ..tools.artifact_tools import attach_artifact_tools
 from ..tools.repository_tools import core_tools
-from .errors import AgentError, ExecutionStopped, LeaseLost
+from .errors import AgentError, ExecutionStopped, LeaseLost, storage_error_code
 from .operation import claim, fence, read, reserve_model_attempt, save
 from .skill_loader import SkillLoader
 from .stage_executor import StageExecutor
@@ -193,12 +195,21 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
     except (LeaseLost, ExecutionStopped) as exc:
         session.rollback(); store.rollback()
         if isinstance(exc, ExecutionStopped):
-            with factory.begin() as updating:
-                _, work = fence(updating, lease)
-                work.status, work.owner, work.lease_until = "pending", None, None
+            try:
+                with factory.begin() as updating:
+                    _, work = fence(updating, lease)
+                    work.status, work.owner, work.lease_until = "pending", None, None
+            except LeaseLost:
+                pass  # Cancellation or a new owner superseded the pause.
     except Exception as exc:
         session.rollback(); store.rollback()
         code = exc.code if isinstance(exc, AgentError) else "core_execution_failed"
+        if isinstance(exc, OSError):
+            code = storage_error_code(exc)
+        elif isinstance(exc, SQLAlchemyError):
+            code = "database_operation_failed"
+        elif isinstance(exc, SoftTimeLimitExceeded):
+            code = "worker_soft_timeout"
         try:
             with factory.begin() as updating:
                 row, work = fence(updating, lease)
@@ -214,7 +225,10 @@ def execute(factory, lease, storage, model, loader=None, registry_factory=core_t
                 save(row, evolve(read(row), status=OperationStatus.paused if repairing else OperationStatus.failed,
                     error_code="artifact_contract_failed" if repairing else code,
                     trace_bytes=buffer.size, trace_truncated=buffer.truncated))
-                buffer.observe("execution_failed", {"error_code": code, "artifacts_preserved": True})
+                buffer.observe("execution_failed", {
+                    "error_code": code, "artifacts_preserved": True,
+                    "cleanup_pending": bool(store.staged), "checkpoint_preserved": bool(work.checkpoint),
+                })
                 buffer.flush(updating)
         except LeaseLost:
             pass

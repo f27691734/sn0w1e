@@ -1,8 +1,10 @@
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import select,func
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.access import Actor, allowed_operations
 from app.db import get_session
@@ -10,9 +12,10 @@ from app.schemas import Envelope
 from app.storage import MAX_UPLOAD_BYTES, UploadError, get_storage
 
 from .core.config import CoreCapabilities
-from .core.errors import AgentError
+from .core.errors import AgentError, storage_error_code
 from .core.operation import control, create, read
 from .core.state import OperationRequest
+from .core.synthesis_retry import MODEL_FAILURES, available
 from .gateways.model_gateway import configured_model
 from .gateways.repository_gateway import RepositoryGateway
 from .models import ArtifactRecord, Event, ManifestRecord, Operation, WorkItem
@@ -112,9 +115,20 @@ def upload(actor: Actor, archive: Annotated[UploadFile, File()], project_name: A
     except Exception as exc:
         session.rollback()
         if stored:
-            storage.delete(stored.key)
-        code = exc.code if isinstance(exc, AgentError) else "upload_invalid"
-        raise HTTPException(422 if isinstance(exc, UploadError) else 409, code) from None
+            try:
+                storage.delete(stored.key)
+            except OSError as cleanup:
+                logging.getLogger(__name__).warning("Upload cleanup failed errno=%s", cleanup.errno)
+        if isinstance(exc, UploadError):
+            raise HTTPException(422, "upload_invalid") from None
+        if isinstance(exc, AgentError):
+            raise HTTPException(409, exc.code) from None
+        if isinstance(exc, OSError):
+            code = storage_error_code(exc)
+            raise HTTPException(507 if code == "storage_capacity_exhausted" else 503, code) from None
+        if isinstance(exc, SQLAlchemyError):
+            raise HTTPException(503, "database_operation_failed") from None
+        raise
     return Envelope(data={"id": row.id, "snapshot_id": str(snapshot.id), "state": read(row).model_dump(mode="json"),
         "dispatched": dispatch(row.id), "requires_static_scan": False})
 
@@ -122,10 +136,13 @@ def upload(actor: Actor, archive: Annotated[UploadFile, File()], project_name: A
 def _last_model_failure(session, work):
     if work is None:
         return None
-    return session.scalar(select(Event.payload).where(
+    last = session.scalar(select(Event).where(
         Event.operation_id == work.operation_id, Event.session_id == work.session_id,
-        Event.kind == "model_call_failed", Event.private.is_(False),
+        Event.kind.in_(("model_call_failed", "model_turn_returned", "context_measured",
+                        "recon_synthesis_retry_requested", "synthesis_retry_requested")),
+        Event.private.is_(False),
     ).order_by(Event.id.desc()).limit(1))
+    return last.payload if last and last.kind == "model_call_failed" else None
 
 
 @router.get("/operations/{operation_id}")
@@ -135,10 +152,7 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
     work = session.scalar(select(WorkItem).where(WorkItem.operation_id == row.id, WorkItem.phase == int(state.phase)))
     response.headers["Cache-Control"] = "no-store"
     completed = state.status in {"phase_1_completed", "phase_2_completed", "phase_3_completed", "phase_3_completed_with_gaps"}
-    from .phase1.synthesis_retry import available
-    failure = (_last_model_failure(session, work) if state.error_code in {
-        "model_request_failed", "model_context_budget_exhausted"
-    } else None)
+    failure = _last_model_failure(session, work) if state.error_code in MODEL_FAILURES else None
     submission_failure = None
     if work and state.error_code == "stage_submission_invalid":
         submission_failure = session.scalar(select(Event.payload).where(
@@ -147,7 +161,9 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
         ).order_by(Event.id.desc()).limit(1))
     budget = session.scalar(select(Event).where(
         Event.operation_id == row.id, Event.phase == int(state.phase),
-        Event.kind.in_(("context_measured", "model_call_failed")),
+        (Event.kind == "context_measured") | (
+            (Event.kind == "model_call_failed") & (Event.payload["cause"].as_string() == "context_limit")
+        ),
         Event.private.is_(False),
     ).order_by(Event.id.desc()).limit(1))
     latest = session.scalar(select(Event).where(
@@ -167,6 +183,7 @@ def detail(operation_id: UUID, response: Response, session=Depends(get_session))
         "can_retry_synthesis": available(state, work, failure), "model_failure": failure,
         "work": {"id": work.id, "status": work.status, "generation": work.generation,
             "has_checkpoint": bool(work.checkpoint), "active_seconds": work.active_seconds,
+            "recoveries": work.recoveries,
             "artifact_repair_count": work.artifact_state.get("repair_count", 0),
             "artifact_errors": work.artifact_state.get("issues", [])},
         "stage_completed": completed, "vulnerability_audit_performed": completed and int(state.phase)==3 and not state.identity.simulation,
@@ -199,7 +216,6 @@ def manage(operation_id: UUID, request: Control, session=Depends(get_session)) -
 
 @router.post("/operations/{operation_id}/retry-synthesis", status_code=202)
 def retry_synthesis(operation_id: UUID, session=Depends(get_session)) -> Envelope[dict]:
-    from .phase1.synthesis_retry import available
     from .core.operation import save
     from .core.state import evolve, OperationStatus
     from .observability.events import event

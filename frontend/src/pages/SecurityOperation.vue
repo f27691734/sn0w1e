@@ -5,6 +5,7 @@ import OperationEvents from '../components/OperationEvents.vue'
 import OperationTasks from '../components/OperationTasks.vue'
 import ModelTraceViewer from '../components/ModelTraceViewer.vue'
 import { access, errorMessage, get, post } from '../api'
+import { modelFailureHint, operationError } from '../operation-diagnostics'
 import { operationLabels, type Operation } from '../security-agent-api'
 import AgentReport from '../components/AgentReport.vue'
 import ArtifactReader from '../components/ArtifactReader.vue'
@@ -16,19 +17,7 @@ interface ContextUsage {
   total_bytes:number; budget_bytes:number; remaining_bytes:number
 }
 interface Activity { kind:string; created_at:string; elapsed_ms?:number; chunks?:number; content_chars?:number; tool_calls?:number }
-function modelFailureHint(failure: Record<string, unknown>) {
-  const errors = failure.validation_errors
-  if (Array.isArray(errors) && errors.some(e => e?.path === 'tool_calls' && e?.type === 'too_long')) {
-    const count = typeof failure.tool_call_count === 'number' ? `（${failure.tool_call_count} 个）` : ''
-    return `模型单次返回的工具请求数量${count}超过当时的平台上限，本批未执行。延长超时无效。`
-  }
-  if (failure.cause === 'ReadTimeout') return '等待模型响应超时。'
-  if (failure.remote_error_code === 'context_length_exceeded') return '模型服务拒绝了超出上下文窗口的请求。'
-  if (failure.finish_reason === 'length') return '模型输出达到长度限制，响应未完成。'
-  if (failure.cause === 'StreamError') return '流式响应不完整或格式异常。'
-  return '模型调用失败，请查看下方诊断。'
-}
-const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean;submission_failure?:{issues:{field:string;type:string}[]}|null; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{artifact_errors:unknown[]}}>()
+const detail = ref<{coverage_ready?:boolean;activity?:Activity;context_usage?:ContextUsage;profile_saved?:boolean;can_retry_synthesis?:boolean;submission_failure?:{issues:{field:string;type:string}[]}|null; model_failure?:Record<string,unknown>|null; state:Operation; recon_tasks:{total:number;complete:number;failed:number}; threat_tasks:{total:number;complete:number;failed:number}; work:{status:string;artifact_errors:unknown[];recoveries?:number}}>()
 const artifacts = ref<Array<{id:string;path:string;status:string}>>([])
 const revision = ref(0)
 const tasksRevision = ref(0)
@@ -188,6 +177,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
   <section v-if="detail" class="panel">
     <h2>{{ operationLabels[detail.state.status] || detail.state.status }}</h2>
     <p>模型 {{ detail.state.identity.model }} · {{ detail.state.identity.simulation ? '模拟模式' : '真实模型' }}</p>
+    <p v-if="detail.work.recoveries" class="subtitle">后台任务租约过期 {{ detail.work.recoveries }} 次，已消耗的预算保留。</p>
     <div v-if="detail.activity && detail.state.status==='running'" class="subtitle" aria-live="polite">
       最近进展 {{ new Date(detail.activity.created_at).toLocaleTimeString() }} ·
       <template v-if="detail.activity.kind==='model_stream_progress'">
@@ -198,7 +188,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <template v-else>处理中</template>
     </div>
     <p v-if="detail.state.phase===1">信息收集任务 {{ detail.recon_tasks.complete }}/{{ detail.recon_tasks.total }} · 失败 {{ detail.recon_tasks.failed }}</p>
-    <p v-if="detail.state.phase===1 && detail.recon_tasks.total>0 && detail.recon_tasks.complete===detail.recon_tasks.total && detail.state.status!=='phase_1_completed'">子任务已全部通过。阶段完成还需保存项目画像并校验五份产物。</p>
+    <p v-if="detail.state.phase===1 && detail.recon_tasks.total>0 && detail.recon_tasks.complete===detail.recon_tasks.total && detail.state.status!=='phase_1_completed'">子任务已全部通过。{{ detail.profile_saved ? '项目画像已保存，阶段完成还需通过文档校验。' : '阶段完成还需保存项目画像并校验五份产物。' }}</p>
     <p v-if="[1,2,3].includes(detail.state.phase)">本阶段已生成 {{ artifacts.filter(f=>f.path.startsWith('stages/phase-'+detail?.state.phase+'/')).length }}/5 份文档，已校验 {{ artifacts.filter(f=>f.path.startsWith('stages/phase-'+detail?.state.phase+'/') && f.status==='validated').length }} 份</p>
     <p v-if="detail.state.phase===1">项目画像 {{ detail.profile_saved ? '已保存' : '尚未保存' }}</p>
     <details v-if="detail.context_usage" :open="detail.state.error_code==='model_context_budget_exhausted'">
@@ -210,7 +200,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <p>阶段提交清单格式或任务标识校验失败，尚未进入本次文档校验。已保存的草稿仍可查看。</p>
       <p v-for="(issue,i) in detail.submission_failure?.issues" :key="i">{{ issue.field }} · {{ issue.type }}</p>
     </div>
-    <p v-if="detail.model_failure && detail.state.error_code==='model_request_failed'" role="alert">
+    <p v-if="detail.model_failure && detail.state.error_code!=='model_context_budget_exhausted'" role="alert">
       {{ modelFailureHint(detail.model_failure) }}
     </p>
     <details v-if="detail.model_failure"><summary>最近模型调用诊断（不含响应正文）</summary><pre>{{ JSON.stringify(detail.model_failure,null,2) }}</pre></details>
@@ -224,7 +214,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
     </div>
     <p v-if="detail.state.phase===2 && detail.threat_tasks.complete===detail.threat_tasks.total && detail.threat_tasks.total>0 && detail.state.status!=='phase_2_completed'">接口子任务已全部通过。阶段完成还需汇总威胁模型并校验产物。</p>
     <p class="subtitle">信息收集 → 威胁面分析 → 代码调查。候选、未解析路径和覆盖缺口分别保留；覆盖完成不代表没有漏洞，最终裁决属于人工。</p>
-    <el-alert v-if="detail.state.error_code" :title="detail.state.error_code" type="warning" :closable="false" />
+    <el-alert v-if="detail.state.error_code" :title="operationError(detail.state.error_code)" type="warning" :closable="false" />
     <div class="actions">
       <el-button v-if="writable && detail.can_retry_synthesis" :loading="retryingSynthesis" @click="retrySynthesis">{{ detail.state.error_code==='stage_submission_invalid' ? '重试阶段提交（保留草稿和子任务）' : '重试主汇总调用（保留子任务）' }}</el-button>
       <el-button v-if="writable && detail.state.status==='phase_2_completed'" @click="startPhase3">继续代码调查</el-button>
@@ -235,7 +225,7 @@ onBeforeUnmount(() => { disposed=true; clearTimeout(timer) })
       <el-button v-if="writable && detail.state.status==='phase_1_completed'" @click="startPhase2">继续威胁面分析</el-button>
       <el-button v-if="detail.state.phase===2" @click="showTasks(2)">查看接口任务</el-button>
       <el-button v-if="writable && ['queued','running'].includes(detail.state.status)" @click="control('pause')">暂停</el-button>
-      <el-button v-if="writable && detail.state.status==='paused' && !['recon_tasks_incomplete','threat_tasks_incomplete','audit_tasks_incomplete','artifact_contract_failed'].includes(detail.state.error_code || '')" @click="control('resume')">继续</el-button>
+      <el-button v-if="writable && detail.state.status==='paused' && detail.work.status!=='paused' && !['recon_tasks_incomplete','threat_tasks_incomplete','audit_tasks_incomplete','artifact_contract_failed'].includes(detail.state.error_code || '')" @click="control('resume')">继续</el-button>
       <el-button v-if="writable && ['queued','running','paused'].includes(detail.state.status)" @click="control('cancel')">取消</el-button>
       <el-button v-if="access.trace && detail.state.request.policy.trace_enabled" @click="traceOpen = !traceOpen" :aria-expanded="traceOpen">{{ traceOpen ? '收起模型对话' : '查看模型对话' }}</el-button>
     </div>

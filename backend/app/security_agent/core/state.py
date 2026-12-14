@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field, model_validator
@@ -81,6 +81,8 @@ class SessionState(Contract):
     messages: tuple[dict[str, Any], ...]
     iterations: int = Field(default=0, ge=0)
     tools_used: int = Field(default=0, ge=0)
+    format_correction_used: bool = False
+    pending_correction: Literal["json_invalid", "tool_batch_limit"] | None = None
     repeated_calls: dict[str, int] = Field(default_factory=dict)
     delivered_evidence_ids: tuple[UUID, ...] = ()
     submission: StageSubmission | None = None

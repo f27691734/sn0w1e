@@ -37,5 +37,5 @@ def contract(loader, phase):
         if value.phase != phase:
             raise ValueError()
         return value, hashlib.sha256(raw.encode()).hexdigest()
-    except Exception:
+    except (AgentError, ValueError, yaml.YAMLError, RecursionError):
         raise AgentError("artifact_contract_invalid") from None

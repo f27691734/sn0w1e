@@ -1,16 +1,9 @@
 """Narrow compatibility for a one-line status paragraph before a submission."""
 
-import json
+from app.strict_json import decode_json
 import re
 
 from .common import StageSubmission
-
-
-def _unique_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate field")
-    return fields
 
 
 def status_submission(raw: str, expected: StageSubmission) -> str | None:
@@ -22,7 +15,7 @@ def status_submission(raw: str, expected: StageSubmission) -> str | None:
     if not match or not match[1][0].isalpha():
         return None
     try:
-        data = json.loads(match[2], object_pairs_hook=_unique_fields)
+        data = decode_json(match[2])
         actual = StageSubmission.model_validate(data)
     except (ValueError, RecursionError):
         return None

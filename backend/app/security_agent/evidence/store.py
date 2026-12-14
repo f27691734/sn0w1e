@@ -28,11 +28,7 @@ class DocumentStore:
         path = self.artifacts.safe(
             str(UUID(str(operation_id))), category, str(identifier) + ".json"
         )
-        path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        with path.open("xb") as stream:
-            stream.write(raw)
-        path.chmod(0o600)
-        self.artifacts.staged.append(path)
+        self.artifacts.stage_bytes(path, raw)
         return DocumentRef(
             id=identifier, sha256=hashlib.sha256(raw).hexdigest(), size=len(raw)
         )
@@ -53,7 +49,7 @@ class DocumentStore:
             return json.loads(raw)
         except AgentError:
             raise
-        except Exception:
+        except (OSError, ValueError, TypeError):
             raise AgentError("document_integrity_failed") from None
 
 

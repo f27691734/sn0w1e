@@ -1,3 +1,29 @@
+## Phase 3 累计更新 · 模型响应校验与任务恢复
+
+已使用 Phase 3 离线运行环境的用户只需安装本次 `ai-security-audit-application.tar.gz`。已包含 `931ecc1391ed`、`117fbb3a8161`、`00a77954b9df` 的修复，可以跳过中间版本。仅更新前端不会安装后端修复。本次没有新增运行时依赖、数据库迁移或模型配置项。
+
+- 主会话收到单行说明和提交 JSON 时，按草稿、任务身份和阶段清单严格核对。草稿仍需通过文档校验。
+- 两种工具协议每条响应最多接收 16 个工具请求。每个会话对超限批次或提交 JSON 语法错误共用一次格式纠正机会，保留原预算。
+- 任务页区分最新失败原因、上下文预算及历史事件。模型传输、存储、数据库和 Worker 超时有独立诊断。
+
+在原部署目录中保留 `.env` 和 `data`，先暂停活动任务并等待检查点，保持原服务运行。将本次应用包放在该目录，执行以下命令。安装器会校验包内文件、核对容器归属、备份原应用，再重建应用服务。
+
+```bash
+(
+  set -eu
+  cd /data_disk/w00918904/sn0w1e
+  stage=$(mktemp -d "$PWD/update.XXXXXX")
+  tar -xzf ai-security-audit-application.tar.gz -C "$stage"
+  bash "$stage/application-update/install.sh" "$PWD"
+  ./manage.sh ps
+  cat application/revision.txt
+)
+```
+
+刷新原任务页。若看到“重试阶段提交（保留草稿和子任务）”，点击一次即可请求重新提交。升级不会自动重放历史响应。若没有此按钮，请保留原任务并查看当前错误和剩余预算。离线包内的详细说明见 `SECURITY-AGENT/runtime-recovery.md`。
+
+以下为历史版本说明，安装一次即可。
+
 ## 任务工作台与访问控制
 
 [安装、权限、审核与排障](security-agent/operations-console.md)。离线包见 `SECURITY-AGENT/operations-console.md`。本版本累计包含以下较早更新。

@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from uuid import UUID, uuid5
 
+from billiard.exceptions import SoftTimeLimitExceeded
+from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from app.analysis.parsing import AstParser
 from app.analysis.schemas import IndexedFile, StaticResult
 from app.analysis.semgrep import run_semgrep
@@ -91,7 +94,7 @@ class CodeGateway:
             ) as reader:
                 raw = reader.read(file)
             raw.decode("utf-8")
-        except Exception:
+        except (HTTPException, UnicodeError):
             raise AgentError("code_read_integrity_or_encoding_failed") from None
         self._source_cache[key] = raw
         if len(self._source_cache) > 8:
@@ -235,9 +238,9 @@ class CodeGateway:
                         "limitations": result.warnings,
                         "executed": result.semgrep_executed,
                     }
-                except Exception as exc:
-                    if isinstance(exc, AgentError):
-                        raise
+                except (AgentError, SoftTimeLimitExceeded, SQLAlchemyError):
+                    raise
+                except Exception:
                     static["semgrep"] = {
                         "status": "failed",
                         "findings": [],

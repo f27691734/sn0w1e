@@ -6,6 +6,8 @@ import tomllib
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
+from billiard.exceptions import SoftTimeLimitExceeded
+
 from ..artifacts.contract_loader import load_yaml
 
 DEPENDENCY_NAMES={'requirements.txt','requirements-dev.txt','pyproject.toml','pom.xml','build.gradle','build.gradle.kts','go.mod','package.json','Cargo.toml'}
@@ -132,6 +134,8 @@ def configuration(path,raw):
                 match=re.match(r'\s*(service|rpc|type|interface)\s+(\w+)',value)
                 if match:add('interface',line,interface_type='gRPC' if name.endswith('.proto') else 'GraphQL' if name.endswith(('.graphql','.gql')) else 'RPC',
                     method=match[1],path_or_symbol=match[2],first_receiver='unknown',confidence='declared',declaration_only=True)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         return [],'configuration_parse_failed'
     return rows,'parsed'

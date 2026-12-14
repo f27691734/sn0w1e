@@ -6,7 +6,12 @@ import random
 import time
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import Field, ValidationError
+from billiard.exceptions import SoftTimeLimitExceeded
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.strict_json import InvalidJSON, decode_json
+from app.llm import MAX_TOOL_CALLS_PER_RESPONSE
 
 from app.llm.adapter import FunctionCall, LLMError, ModelMessage, OpenAIAdapter, ToolCall
 from app.llm.config import settings
@@ -32,7 +37,7 @@ class ActionCall(Contract):
 
 class Action(Contract):
     action: str = Field(pattern=r"^(tools|submit_artifacts)$")
-    calls: tuple[ActionCall, ...] = Field(default=(), max_length=4)
+    calls: tuple[ActionCall, ...] = Field(default=(), max_length=MAX_TOOL_CALLS_PER_RESPONSE)
     submission: dict | None = None
 
 
@@ -156,29 +161,34 @@ class ModelGateway:
                     observer("model_response", result.model_dump(mode="json"))
                 result = ModelMessage.model_validate(self.sanitized(result.model_dump(mode="json")))
             except LLMError as exc:
-                observe("model_call_failed", {**failure_summary(exc, diagnostic), "attempt": attempt + 1,
-                    "read_timeout_seconds": read_timeout, "automatic_retries": retries,
-                    "elapsed_seconds": round(time.monotonic() - started, 2)})
+                failure = failure_summary(exc, diagnostic)
                 transient = status in {408, 429, 500, 502, 503, 504} or (
                     (status is None or status == 200) and
-                    failure_summary(exc, diagnostic)["cause"] in {
+                    failure["cause"] in {
                         "ReadTimeout", "ConnectTimeout", "WriteTimeout", "PoolTimeout",
                         "ConnectError", "ReadError", "RemoteProtocolError",
                     })
+                correction = ("tool_batch_limit" if status == 200 and
+                              failure.get("reason") == "tool_batch_limit" else None)
+                observe("model_call_failed", {**failure, "attempt": attempt + 1,
+                    "read_timeout_seconds": read_timeout, "automatic_retries": retries,
+                    "transient": transient, "will_retry_transport": transient and attempt < retries,
+                    "elapsed_seconds": round(time.monotonic() - started, 2)})
                 if not transient or attempt == retries:
-                    raise AgentError("model_request_failed", retryable=transient) from None
+                    raise AgentError("model_request_failed", retryable=transient, correction=correction) from None
                 delay = min(4.0, 0.25 * 2**attempt + random.uniform(0, 0.25))
                 observe("model_retry", {"attempt": attempt + 1, "status_code": status,
                                          "delay_ms": round(delay * 1000)})
                 time.sleep(delay)
                 continue
-            except AgentError:
+            except (AgentError, SoftTimeLimitExceeded, SQLAlchemyError):
                 raise
             except Exception:
+                observe("model_call_failed", {"cause": "adapter_error", "attempt": attempt + 1})
                 raise AgentError("model_response_invalid") from None
             if self.tool_protocol == "json_actions":
                 try:
-                    action = Action.model_validate_json(json_payload(result.content or ''))
+                    action = Action.model_validate(decode_json(json_payload(result.content or "")))
                     if result.tool_calls:
                         raise ValueError()
                     if action.action == "tools":
@@ -189,8 +199,23 @@ class ModelGateway:
                     if action.calls or action.submission is None:
                         raise ValueError()
                     return ModelMessage(content=json.dumps(action.submission, ensure_ascii=False))
-                except Exception:
-                    raise AgentError("model_action_invalid") from None
+                except (TypeError, ValueError) as exc:
+                    reason = "invalid_action"
+                    correction = None
+                    if isinstance(exc, InvalidJSON):
+                        reason = str(exc)
+                        if reason == "json_invalid":
+                            correction = reason
+                    elif isinstance(exc, ValidationError) and any(
+                        item["loc"] == ("calls",) and item["type"] == "too_long"
+                        for item in exc.errors(include_input=False, include_url=False)
+                    ):
+                        reason = correction = "tool_batch_limit"
+                    observe("model_call_failed", {**diagnostic, "cause": "action_validation",
+                        "reason": reason, "attempt": attempt + 1, "protocol": self.tool_protocol,
+                        "elapsed_seconds": round(time.monotonic() - started, 2),
+                        **({"limit": MAX_TOOL_CALLS_PER_RESPONSE} if correction == "tool_batch_limit" else {})})
+                    raise AgentError("model_action_invalid", correction=correction) from None
             return result
         raise AgentError("model_request_failed")
 
@@ -201,7 +226,7 @@ def configured_model(mode, policy):
             protocol=PROTOCOL, configuration_hash=hashlib.sha256(PROTOCOL.encode()).hexdigest()), CoreMock())
     try:
         config = settings()
-    except Exception:
+    except ValueError:
         raise AgentError("model_configuration_invalid") from None
     if config.provider != "openai":
         raise AgentError("model_not_configured")

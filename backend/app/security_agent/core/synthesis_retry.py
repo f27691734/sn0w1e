@@ -1,5 +1,5 @@
 """Retry the main session only, never a failed child or a rejected artifact."""
-from ..core.context_manager import encoded_size, reduce_history
+from .context_manager import encoded_size, reduce_history
 
 
 def _can_reduce(work):
@@ -13,15 +13,22 @@ def _can_reduce(work):
         return False
 
 
+MODEL_FAILURES = frozenset({
+    "model_request_failed", "model_context_budget_exhausted",
+    "model_action_invalid", "model_response_invalid",
+})
+
+
 def available(state, work, failure=None):
     submission_retry = (
-        int(state.phase) == 1 and state.error_code == "stage_submission_invalid"
-        and work and work.checkpoint and work.recon_state.get("profile")
+        state.error_code == "stage_submission_invalid"
+        and work and work.checkpoint
+        and (int(state.phase) != 1 or work.recon_state.get("profile"))
         and not work.artifact_state.get("repair_count")
     )
     if not (
         work and work.status == "failed" and state.status == "failed"
-        and (submission_retry or state.error_code in {"model_request_failed", "model_context_budget_exhausted"})
+        and (submission_retry or state.error_code in MODEL_FAILURES)
         and not work.artifact_state.get("blocked")
         and state.model_attempts < state.request.policy.max_model_attempts
         and work.active_seconds < state.request.policy.max_session_seconds

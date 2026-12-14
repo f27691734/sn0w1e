@@ -27,10 +27,15 @@ class ArtifactWriter:
         if previous and previous.status == "validated":
             raise AgentError("artifact_validated_read_only")
         if expected_hash and (previous is None or previous.content_hash != expected_hash):
-            raise AgentError("artifact_revision_conflict")
+            raise AgentError("artifact_revision_conflict", tool_guidance=(
+                "版本已变更。先调用 read_artifact 核对现有内容，再使用最新 content_hash 作为 expected_hash。",
+            ))
         if mode == "append":
             if previous is None or expected_hash is None:
-                raise AgentError("artifact_append_requires_current_hash")
+                raise AgentError("artifact_append_requires_current_hash", tool_guidance=(
+                    "首次写入请使用 replace。" if previous is None else
+                    "追加前请调用 read_artifact，并将返回的 content_hash 填入 expected_hash。不要重复已保存段落。",
+                ))
             _, body = parse_document(self.store.read(previous))
             content = body + content
         elif mode != "replace":

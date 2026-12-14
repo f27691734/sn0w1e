@@ -72,9 +72,14 @@ def claim(session, identifier, clock=utcnow):
         return None
     if expired:
         work.recoveries += 1
+        event(session, state, "lease_expired", {
+            "recovery": work.recoveries, "limit": state.request.policy.max_recoveries,
+            "checkpoint_preserved": bool(work.checkpoint), "budgets_reset": False,
+        })
         if work.recoveries > state.request.policy.max_recoveries:
             work.status, work.owner, work.lease_until = "failed", None, None
             save(row, evolve(state, status=OperationStatus.failed, error_code="work_recovery_exhausted"))
+            event(session, read(row), "execution_failed", {"error_code": "work_recovery_exhausted"})
             return None
     changed = session.execute(update(Operation).where(Operation.id == row.id, Operation.updated_at == row.updated_at)
         .values(updated_at=current).execution_options(synchronize_session=False)).rowcount

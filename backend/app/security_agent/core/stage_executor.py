@@ -4,13 +4,13 @@ import hashlib
 import time
 import json
 from typing import TypedDict
-from pydantic import ValidationError
 
 from langgraph.graph import END, START, StateGraph
 
+from app.strict_json import decode_json
+
 from ..schemas.common import StageSubmission
-from ..schemas.submission_envelope import status_submission
-from ..schemas.json_payload import json_payload
+from .structured_output import validate_output
 from .checkpoint import SessionCheckpointer
 from .context_manager import bounded_result, reduce_history, wire_size
 from .errors import AgentError
@@ -199,9 +199,9 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
 
     def expected_submission(self, state):
         # Use the frozen contract and persisted drafts, never model-provided paths.
-        if (not self.workspace or self.output_schema or int(state.phase) != 1
-                or not self.workspace.work.recon_state.get("profile")
-                or self.workspace.execution.repair_count):
+        if not self.workspace or self.output_schema or self.workspace.execution.repair_count:
+            return None
+        if int(state.phase) == 1 and not self.workspace.work.recon_state.get("profile"):
             return None
         paths = [item.path for item in self.workspace.contract.required_artifacts]
         writer = self.workspace.writer()
@@ -221,7 +221,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         if getattr(self.model, "tool_protocol", "native") == "json_actions":
             payload = {"action": "submit_artifacts", "submission": payload}
         return {"role": "user", "content": (
-            "项目画像和必需草稿已保存，尚未校验。如已写完，请仅返回以下 JSON 请求校验，"
+            "本阶段必需草稿已保存，尚未校验。如已写完，请仅返回以下 JSON 请求校验，"
             "不要添加说明或重复写入。若仍需补写，追加须使用当前版本的哈希。\n"
             + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         )}
@@ -236,23 +236,37 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         measure = getattr(self.model, "measure", wire_size)
         # Also applies when resuming an oversized checkpoint from older releases.
         hint = self.submission_hint(state)
+        if state.pending_correction:
+            text = ("上一批工具请求数量超限，整批未执行。请拆成小批，本轮只请求一个工具。"
+                    if state.pending_correction == "tool_batch_limit" else
+                    "上次输出不是完整 JSON，未被接受。请遵守原协议，只返回一个完整 JSON 对象，不加说明。")
+            hint = {"role": "user", "content": text + ("\n" + hint["content"] if hint else "")}
         if hint:
             messages.append(hint)
-        reduce_history(messages, measure(messages, definitions), self.policy.context_bytes, self.observe)
+        total = reduce_history(messages, measure(messages, definitions), self.policy.context_bytes, self.observe)
+        if hint and total > self.policy.context_bytes:
+            # A convenience template must not turn an admissible request into a failure.
+            messages.pop()
+            hint = None
+            if state.pending_correction:
+                hint = {"role": "user", "content": text}
+                messages.append(hint)
+        history = messages[:-1] if hint else messages
         started = time.monotonic()
-        response = self.model.complete(
-            messages,
-            definitions,
-            self.policy,
-            self.reserve,
-            self.observe,
-        )
-        if hint:
-            messages = messages[:-1]  # Transient control message, not repeated in the checkpoint.
+        try:
+            response = self.model.complete(
+                messages, definitions, self.policy, self.reserve, self.observe,
+            )
+        except AgentError as exc:
+            if not exc.correction:
+                raise
+            return self.schedule_correction(state, history, exc, iteration=state.iterations + 1)
+        messages = history
         state = SessionState.model_validate(
             {
                 **state.model_dump(),
                 "iterations": state.iterations + 1,
+                "pending_correction": None,
                 "messages": (*messages, response.wire()),
             }
         )
@@ -266,10 +280,30 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
             "model_output": response.model_dump(mode="json"),
         }
 
-    def dispatch(self, channels):
+    def schedule_correction(self, state, history, error, *, iteration):
+        # A distinct graph interrupt commits budget consumption before the next
+        # worker turn. Do not replay unvalidated text or partial tool requests.
+        if (state.format_correction_used or iteration >= self.policy.max_iterations
+                or self.operation.model_attempts + 1 >= self.policy.max_model_attempts):
+            raise error from None
+        reason = error.correction
+        corrected = SessionState.model_validate({
+            **state.model_dump(), "messages": history, "iterations": iteration,
+            "pending_correction": reason, "format_correction_used": True,
+        })
+        return {"session": corrected.model_dump(mode="json"), "model_output": {"correct": True}}
+
+    def correction(self, channels):
         self.check_active()
         state = SessionState.model_validate(channels["session"])
-        calls = channels["model_output"].get("tool_calls", [])
+        self.observe("format_correction_scheduled", {
+            "reason": state.pending_correction, "iteration": state.iterations,
+            "limit": 1, "budgets_reset": False,
+        })
+        return {"model_output": {}}
+
+    def preflight_batch(self, state, calls):
+        """Reject replay and budget violations before any handler mutates state."""
         if state.tools_used + len(calls) > self.policy.max_tool_calls:
             raise AgentError("tool_call_budget_exhausted")
         past = {
@@ -280,14 +314,12 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         identifiers = [item["id"] for item in calls]
         if len(set(identifiers)) != len(identifiers) or set(identifiers) & past:
             raise AgentError("tool_call_id_replayed")
-        messages, repetitions = list(state.messages), dict(state.repeated_calls)
-        evidence = set(state.delivered_evidence_ids)
+        repetitions = dict(state.repeated_calls)
         for call in calls:
-            self.check_active()
             name, arguments = call["function"]["name"], call["function"]["arguments"]
             try:
                 canonical = json.dumps(
-                    json.loads(arguments), sort_keys=True, ensure_ascii=False
+                    decode_json(arguments), sort_keys=True, ensure_ascii=False
                 )
             except ValueError:
                 canonical = arguments
@@ -298,13 +330,27 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     "limit": self.policy.max_repeated_calls})
             if repetitions[signature] > self.policy.max_repeated_calls:
                 raise AgentError("repeated_tool_budget_exhausted")
+        return repetitions
+
+    def dispatch(self, channels):
+        self.check_active()
+        state = SessionState.model_validate(channels["session"])
+        calls = channels["model_output"].get("tool_calls", [])
+        repetitions = self.preflight_batch(state, calls)
+        messages = list(state.messages)
+        evidence = set(state.delivered_evidence_ids)
+        definitions = self.tools.definitions(state.phase)
+        for index, call in enumerate(calls):
+            self.check_active()
+            name, arguments = call["function"]["name"], call["function"]["arguments"]
             self.observe("tool_requested", {"tool_id": name, "call_id": call["id"]})
             started = time.monotonic()
             result = self.tools.execute(
                 state.operation_id, state.phase, call["id"], name, arguments
             )
             wire, delivered = bounded_result(
-                result, messages, self.tools.definitions(state.phase), self.policy,
+                result, messages, definitions, self.policy,
+                pending_calls=calls[index + 1:],
                 measure=getattr(self.model, "measure", wire_size), observe=self.observe,
             )
             self.tools.on_disclosed(delivered)
@@ -338,91 +384,25 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
 
     def submit(self, channels):
         state = SessionState.model_validate(channels["session"])
-        if self.output_schema:
-            try:
-                raw = json_payload(channels["model_output"].get("content") or "")
-                if self.task_context:
-                    value = json.loads(raw)
-                    owned = {
-                        "operation_id": str(state.operation_id),
-                        "session_id": str(state.session_id),
-                        "task_id": self.task_context["task_id"],
-                        "phase": int(state.phase),
-                        "simulation": self.operation.identity.simulation,
-                    }
-                    if not isinstance(value, dict) or any(
-                        key in value and (type(value[key]) is not type(expected) or value[key] != expected)
-                        for key, expected in owned.items()
-                    ):
-                        raise ValueError("Audit result scope mismatch")
-                    result = self.output_schema.model_validate({**value, **owned})
-                else:
-                    result = self.output_schema.model_validate_json(raw)
-                if (
-                    result.operation_id != state.operation_id
-                    or result.session_id != state.session_id
-                    or result.simulation != self.operation.identity.simulation
-                ):
-                    raise ValueError()
-            except Exception as exc:
-                error = AgentError(
-                    "audit_task_output_invalid"
-                    if int(state.phase) == 3
-                    else "threat_task_output_invalid"
-                    if int(state.phase) == 2
-                    else "recon_task_output_invalid"
-                )
-                error.validation_errors = (
-                    tuple(
-                        {"path": ".".join(map(str, item["loc"])), "type": item["type"]}
-                        for item in exc.errors(include_input=False, include_url=False)[
-                            :8
-                        ]
-                    )
-                    if isinstance(exc, ValidationError)
-                    else ()
-                )
-                raise error from None
-            return {
-                "session": SessionState.model_validate(
-                    {
-                        **state.model_dump(),
-                        "structured_output": result.model_dump(mode="json"),
-                    }
-                ).model_dump(mode="json")
-            }
         raw = channels["model_output"].get("content") or ""
-        payload = json_payload(raw)
-        if (payload == raw and raw.lstrip()[:1].isalpha()
+        expected = None
+        if (not self.output_schema and raw.lstrip()[:1].isalpha()
                 and getattr(self.model, "tool_protocol", "native") == "native"):
             expected = self.expected_submission(state)
-            if expected is not None:
-                normalized = status_submission(raw, expected)
-                if normalized is not None:
-                    payload = normalized
-                    self.observe("stage_submission_normalized", {"format": "status_then_json"})
         try:
-            result = StageSubmission.model_validate_json(payload)
-        except ValidationError as exc:
-            # Never publish arbitrary model values or unknown JSON keys.
-            issues = []
-            for item in exc.errors(include_input=False, include_url=False)[:8]:
-                field = next(iter(item["loc"]), None)
-                issues.append({"field": field if field in StageSubmission.model_fields else "submission",
-                               "type": item["type"]})
-            self.observe("stage_submission_rejected", {"issues": issues})
-            raise AgentError("stage_submission_invalid") from None
-        mismatches = [
-            key for key, expected in (
-                ("operation_id", state.operation_id), ("session_id", state.session_id),
-                ("phase", state.phase), ("simulation", self.operation.identity.simulation),
-            ) if getattr(result, key) != expected
-        ]
-        if mismatches:
-            self.observe("stage_submission_rejected", {"issues": [
-                {"field": field, "type": "scope_mismatch"} for field in mismatches
-            ]})
-            raise AgentError("stage_submission_invalid")
+            result = validate_output(
+                raw, state, self.operation.identity.simulation,
+                self.output_schema, self.task_context, expected, self.observe,
+            )
+        except AgentError as exc:
+            if not exc.correction:
+                raise
+            return self.schedule_correction(state, state.messages[:-1], exc, iteration=state.iterations)
+        if self.output_schema:
+            state = SessionState.model_validate({
+                **state.model_dump(), "structured_output": result.model_dump(mode="json"),
+            })
+            return {"session": state.model_dump(mode="json")}
         state = SessionState.model_validate(
             {**state.model_dump(), "submission": result}
         )
@@ -449,16 +429,20 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
         graph.add_node("infer", self.infer)
         graph.add_node("dispatch", self.dispatch)
         graph.add_node("submit", self.submit)
+        graph.add_node("correction", self.correction)
         graph.add_edge(START, "infer")
         graph.add_conditional_edges(
             "infer",
-            lambda data: "dispatch"
+            lambda data: "correction" if data["model_output"].get("correct") else "dispatch"
             if data["model_output"].get("tool_calls")
             else "submit",
         )
         graph.add_edge("dispatch", "infer")
-        graph.add_edge("submit", END)
-        compiled = graph.compile(checkpointer=saver, interrupt_after=["dispatch"])
+        graph.add_conditional_edges(
+            "submit", lambda data: "correction" if data["model_output"].get("correct") else END,
+        )
+        graph.add_edge("correction", "infer")
+        compiled = graph.compile(checkpointer=saver, interrupt_after=["dispatch", "correction"])
         config = {"configurable": {"thread_id": scope}, "recursion_limit": 6}
         if checkpoint:
             stored = saver.get_tuple(config)

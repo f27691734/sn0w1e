@@ -3,7 +3,7 @@ import hashlib
 from pathlib import PurePosixPath
 import re
 from uuid import UUID, uuid5
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from sqlalchemy import select
 
@@ -53,9 +53,7 @@ class RepositoryGateway:
                 validate_directory(stream)
                 with ZipFile(stream) as archive:
                     validate_members(archive.infolist())
-        except AgentError:
-            raise
-        except Exception:
+        except (FileNotFoundError, ValueError, BadZipFile, EOFError, NotImplementedError):
             raise AgentError("snapshot_verification_failed") from None
         return SnapshotMetadata(snapshot_id=row.id, project_id=row.project_id, sha256=row.sha256, size=row.size_bytes)
 

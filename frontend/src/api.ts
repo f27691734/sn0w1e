@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { operationError } from './operation-diagnostics'
 
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed'
 export type ReviewStatus = 'pending' | 'confirmed' | 'false_positive'
@@ -98,8 +99,12 @@ export async function post<T>(url: string, body: unknown): Promise<T> {
 
 export function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
-    return error.response?.data?.error?.message
-      ?? (error.response?.status === 413 ? 'ZIP 超过 32 MiB。' : '请求失败，请重试。')
+    const message = error.response?.data?.error?.message
+    if (typeof message === 'string') return operationError(message)
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      return '请求超时，服务端可能仍在处理。请先刷新任务状态，避免重复提交。'
+    }
+    return error.response?.status === 413 ? 'ZIP 超过 32 MiB。' : '请求失败，请重试。'
   }
   return '操作失败，请重试。'
 }

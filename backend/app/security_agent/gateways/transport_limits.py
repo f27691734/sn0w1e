@@ -6,7 +6,7 @@ from app.llm.config import settings
 def turn_time_limits():
     try:
         config = settings()
-    except Exception:
+    except ValueError:
         # Admission still records model_configuration_invalid in the worker.
         return 210, 225
     read = config.read_timeout or config.timeout

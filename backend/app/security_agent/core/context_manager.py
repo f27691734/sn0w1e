@@ -96,10 +96,13 @@ def reduce_history(messages, total, ceiling, observe):
     return total
 
 
-def bounded_result(result, messages, tools, policy, *, measure=wire_size, observe=None):
+def bounded_result(result, messages, tools, policy, *, measure=wire_size, observe=None, pending_calls=()):
     encoded = result.model_dump_json()
     wire = {"role": "tool", "tool_call_id": result.call_id, "content": encoded}
-    ceiling = policy.context_bytes - 2000
+    # Preserve room for a minimal, paired response for every remaining call.
+    # IDs occur both in the outer wire envelope and in the serialized receipt.
+    reserve = sum(512 + 2 * len(c["id"]) + len(c["function"]["name"]) for c in pending_calls)
+    ceiling = policy.context_bytes - max(2000, reserve)
     reason = None
     if len(encoded.encode()) > policy.tool_result_bytes:
         reason = "tool_result_limit"

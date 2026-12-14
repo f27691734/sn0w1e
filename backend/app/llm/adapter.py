@@ -1,5 +1,5 @@
 from typing import Any, Protocol
-import json
+from app.strict_json import decode_json
 import ssl
 import time
 
@@ -15,7 +15,9 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class LLMError(RuntimeError):
-    pass
+    def __init__(self, message, *, reason=None):
+        self.reason = reason
+        super().__init__(message)
 
 
 class FunctionCall(BaseModel):
@@ -87,7 +89,7 @@ class OpenAIAdapter:
                                 remaining = MAX_RESPONSE_BYTES - len(body)
                                 body.extend(chunk[:remaining])
                                 if len(chunk) > remaining:
-                                    raise LLMError("模型响应超过大小限制。")
+                                    raise LLMError("模型响应超过大小限制。", reason="response_too_large")
                         complete = True
                     finally:
                         if observer:
@@ -96,15 +98,23 @@ class OpenAIAdapter:
                                 "transport": "sse_assembled" if sse else "json"})
                     if response.status_code != 200:
                         raise LLMError(f"模型接口返回 HTTP {response.status_code}，请检查部署配置。")
-            result = json.loads(body)
-            choice = result["choices"][0]
-            if choice.get("finish_reason") not in {"stop", "tool_calls"}:
-                raise LLMError("模型输出未完整结束。请调整输出预算。")
-            message = ModelMessage.model_validate(choice["message"])
-            if not message.content and not message.tool_calls:
-                raise LLMError("模型返回空响应。")
+            result = decode_json(body)
+            choices = result.get("choices") if isinstance(result, dict) and not result.get("error") else None
+            if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+                raise LLMError("模型响应结构异常。", reason="invalid_envelope")
+            choice = choices[0]
+            finish = choice.get("finish_reason")
+            if finish not in ("stop", "tool_calls"):
+                raise LLMError("模型输出未完整结束。", reason="incomplete_output")
+            message = ModelMessage.model_validate(choice.get("message"))
+            if message.role != "assistant" or choice.get("index", 0) != 0:
+                raise LLMError("模型响应角色或序号无效。", reason="invalid_envelope")
+            if (finish == "tool_calls") != bool(message.tool_calls):
+                raise LLMError("结束原因与工具请求不一致。", reason="inconsistent_finish")
+            if not (message.content or "").strip() and not message.tool_calls:
+                raise LLMError("模型返回空响应。", reason="empty_output")
             if any(call.type != "function" for call in message.tool_calls):
-                raise LLMError("模型返回不支持的工具类型。")
+                raise LLMError("模型返回不支持的工具类型。", reason="unsupported_tool_type")
             return message
         except LLMError:
             raise

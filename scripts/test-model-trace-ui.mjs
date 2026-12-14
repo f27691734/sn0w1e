@@ -40,14 +40,29 @@ try {
     const url = new URL(route.request().url());
     let data;
     if(route.request().method()==='POST'){ posted.push(url.pathname); retried=true; return route.fulfill({status:202,json:{data:{dispatched:true}}}); }
-    if(url.pathname.endsWith('/phase-1/tasks')) data={items:retried?[]:[{session_id:'session-fixture',status:'failed',task_id:'failed-fixture',category:'metadata',first:0,end:22,error_code:'recon_source_not_disclosed',validation_errors:[{path:'source_reference_ids',type:'recon_source_not_disclosed'}],repair_attempts:2,model_attempts:5}],next_cursor:null,total:retried?0:1};
+    if (url.pathname.endsWith('/access')) data={enabled:false,role:'local',trace:true};
+    else if (url.pathname.endsWith('/metrics')) data={totals:{},phases:{},versions:[]};
+    else if (url.pathname.endsWith('/report')) data={items:[],total:0,warnings:[],tasks:[],review_counts:{},checks:{}};
+    else if(url.pathname.endsWith('/phase-1/tasks')) data={items:retried?[]:[{session_id:'session-fixture',status:'failed',task_id:'failed-fixture',category:'metadata',first:0,end:22,error_code:'recon_source_not_disclosed',validation_errors:[{path:'source_reference_ids',type:'recon_source_not_disclosed'}],repair_attempts:2,model_attempts:5}],next_cursor:null,total:retried?0:1};
     else if (url.pathname.endsWith('/trace')) {
-      seenCursors.push(url.searchParams.get('after'));
+      const key = url.searchParams.get('latest') === 'true' ? 'before' : 'after';
+      seenCursors.push(url.searchParams.get(key));
       if (mode === 'error') return route.fulfill({ status: 409, json: { error: { message: '对话记录未开启' } } });
       if (mode === 'slow') await new Promise(done => setTimeout(done, 300));
-      const after = Number(url.searchParams.get('after') || 0);
-      data = { entries: mode === 'empty' ? [] : after === 0 ? first : second, next_after: mode === 'empty' || after > 0 ? null : 5, trace_truncated: mode !== 'empty' };
-    } else if (url.pathname.endsWith('/artifacts') || url.pathname.endsWith('/events')) data = { entries: [] };
+      const after = Number(url.searchParams.get(key) || 0);
+      data = { entries: mode === 'empty' ? [] : after === 0 ? first : second, [key === 'before' ? 'next_before' : 'next_after']: mode === 'empty' || after > 0 ? null : 5, trace_truncated: mode !== 'empty' };
+    } else if (url.pathname.endsWith('/events')) {
+      data = {entries: [
+        entry(8, 'trace_rotated', {evicted: 5}),
+        entry(7, 'format_correction_scheduled', {reason:'json_invalid',limit:1}),
+      ], next_before:null};
+    } else if (url.pathname.endsWith('/artifacts')) data = { entries: [] };
+    else if (mode === 'submission') data = {
+      can_retry_synthesis:true, profile_saved:true, submission_failure:{issues:[{field:'submission',type:'json_invalid'}]},
+      state:{phase:1,status:'failed',error_code:'stage_submission_invalid',identity:{model:'fixture',simulation:true},
+        request:{execution_kind:'full_audit',policy:{trace_enabled:true}}},
+      work:{status:'failed',artifact_errors:[]},recon_tasks:{complete:11,total:11,failed:0},threat_tasks:{complete:0,total:0,failed:0}
+    };
     else if(synthesis) data={can_retry_synthesis:!retried,model_failure:{http_status:503},state:{phase:1,status:retried?'running':'failed',error_code:retried?null:'model_request_failed',identity:{model:'fixture',simulation:true},request:{execution_kind:'full_audit',policy:{trace_enabled:true}}},work:{artifact_errors:[]},recon_tasks:{complete:11,total:11,failed:0},threat_tasks:{complete:0,total:0,failed:0}};
     else data = { state: { phase: 1, status: retried?'running':'paused', error_code:retried?null:'recon_tasks_incomplete', identity: { model: 'trace-fixture', simulation: true }, request: { execution_kind: 'full_audit', policy: { trace_enabled: true } } }, work: { artifact_errors: [] }, recon_tasks: { complete: 1, total: 11, failed: 10 }, threat_tasks: { complete: 0, total: 0, failed: 0 } };
     await route.fulfill({ json: { data } });
@@ -57,6 +72,11 @@ try {
   assert.equal(await page.getByRole('button',{name:'继续',exact:true}).count(),0);
   await page.getByText('模型引用了未经完整读取的来源',{exact:true}).waitFor();
   await page.getByText('校验字段 source_reference_ids：recon_source_not_disclosed',{exact:true}).waitFor();
+  await page.getByText(/已安排一次格式纠正.*json_invalid/).waitFor();
+  assert.equal(await page.getByText(/更新对话留存/).count(), 0);
+  await page.getByText('显示全部调用和检查点', {exact:true}).click();
+  await page.getByText(/更新对话留存/).waitFor();
+  await page.getByText('显示全部调用和检查点', {exact:true}).click();
   const panel = page.getByRole('region', { name: '模型对话查看器' });
   const open = async () => {
     await page.getByRole('button', { name: '查看模型对话', exact: true }).click();
@@ -126,11 +146,19 @@ try {
   assert.deepEqual(posted,[`/api/v1/security-agent/operations/${id}/phase-1/tasks/failed-fixture/retry`]);
   synthesis=true;retried=false;
   await page.reload();
-  await page.getByText('子任务已全部通过；仍需主汇总生成 Project Profile、写入并校验五份产物，当前尚未完成阶段。',{exact:true}).waitFor();
+  await page.getByText('子任务已全部通过。阶段完成还需保存项目画像并校验五份产物。',{exact:true}).waitFor();
+  await page.getByText('模型服务或网关返回 HTTP 503，请检查服务状态。',{exact:true}).waitFor();
   await page.getByRole('button',{name:'重试主汇总调用（保留子任务）',exact:true}).click();
   await page.getByRole('heading',{name:'执行中',exact:true}).waitFor();
   assert.equal(posted.at(-1),`/api/v1/security-agent/operations/${id}/retry-synthesis`);
-  console.log('PASS: request/response/tool labels, nested and global collapse, both close controls, pagination, HTTP/mock/error/partial/empty states, late replies, text escaping and mobile layout.');
+  mode='submission';
+  await page.reload();
+  await page.getByText('子任务已全部通过。项目画像已保存，阶段完成还需通过文档校验。',{exact:true}).waitFor();
+  await page.getByText('submission · json_invalid',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'重试阶段提交（保留草稿和子任务）',exact:true}).waitFor();
+  assert.equal(await page.getByText(/最近模型调用诊断/).count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS: event filtering, draft retry, request/response/tool labels, nested and global collapse, both close controls, pagination, HTTP/mock/error/partial/empty states, late replies, text escaping and mobile layout.');
 } finally {
   await browser.close();
   await new Promise(done => server.close(done));

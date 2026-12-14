@@ -2,6 +2,7 @@
 import json
 import time
 
+from app.strict_json import decode_json
 from . import MAX_TOOL_CALLS_PER_RESPONSE
 
 
@@ -41,7 +42,7 @@ def assemble(chunks, limit, observe, started):
             if not reason:
                 raise StreamError("incomplete")
             break
-        packet = json.loads(frame)
+        packet = decode_json(frame)
         if not isinstance(packet, dict) or packet.get("error"):
             raise StreamError("provider")
         if isinstance(packet.get("usage"), dict):
@@ -73,7 +74,9 @@ def assemble(chunks, limit, observe, started):
             if not isinstance(part, dict):
                 raise StreamError("tool")
             idx = part.get("index")
-            if type(idx) is not int or not 0 <= idx < MAX_TOOL_CALLS_PER_RESPONSE or part.get("type", "function") != "function":
+            if type(idx) is int and idx >= MAX_TOOL_CALLS_PER_RESPONSE:
+                raise StreamError("tool_batch_limit")
+            if type(idx) is not int or idx < 0 or part.get("type", "function") != "function":
                 raise StreamError("tool")
             item = calls.setdefault(idx, {"id": None, "name": None, "args": []})
             fn = part.get("function", {})
@@ -110,7 +113,7 @@ def assemble(chunks, limit, observe, started):
     for index in range(len(calls)):
         call = calls[index]
         arguments = "".join(call["args"])
-        if not call["id"] or not call["name"] or not isinstance(json.loads(arguments), dict):
+        if not call["id"] or not call["name"] or not isinstance(decode_json(arguments), dict):
             raise StreamError("incomplete_tools")
         message["tool_calls"].append({"id": call["id"], "type": "function",
             "function": {"name": call["name"], "arguments": arguments}})

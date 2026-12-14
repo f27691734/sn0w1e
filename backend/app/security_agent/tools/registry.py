@@ -1,11 +1,14 @@
 from dataclasses import dataclass
 import time
+from billiard.exceptions import SoftTimeLimitExceeded
+from sqlalchemy.exc import SQLAlchemyError
 from typing import Callable
 
 from pydantic import BaseModel,ValidationError
+from app.strict_json import InvalidJSON, decode_json
 
 from ..core.paging import schema_for_model
-from ..core.errors import AgentError
+from ..core.errors import AgentError, ExecutionStopped, LeaseLost
 from ..schemas.common import Phase, ResultStatus, ToolResult
 from .permissions import ToolContext
 
@@ -56,11 +59,14 @@ class ToolRegistry:
                 return rejected("tool_input_invalid", limitations=(
                     f"工具参数超过 {limit} UTF-8 字节，请精简重复描述，保留必需字段与来源。",
                 ))
+            decode_json(arguments)
             value = spec.input_schema.model_validate_json(arguments)
+        except InvalidJSON as exc:
+            return rejected("tool_input_invalid", limitations=(str(exc),))
         except ValidationError as exc:
             issues=tuple('.'.join(map(str,error['loc']))+': '+error['type'] for error in exc.errors(include_input=False,include_url=False)[:8])
             return rejected("tool_input_invalid",limitations=issues)
-        except Exception:
+        except (TypeError, ValueError):
             return rejected("tool_input_invalid")
         context = ToolContext(str(operation), Phase(phase), time.monotonic() + spec.timeout_seconds)
         try:
@@ -71,6 +77,8 @@ class ToolRegistry:
             if result.status in {ResultStatus.complete, ResultStatus.paginated, ResultStatus.truncated}:
                 spec.output_schema.model_validate(result.data)
             return self.prepare_result(result)
+        except (ExecutionStopped, LeaseLost, SoftTimeLimitExceeded, SQLAlchemyError, OSError):
+            raise
         except AgentError as exc:
             return rejected(exc.code, ResultStatus.failed, exc.tool_guidance)
         except Exception:
