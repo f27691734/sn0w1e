@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 from ..artifacts.presentation import render_segments
 from ..core.errors import AgentError
 from ..schemas.common import Contract, Phase, ResultStatus
+from ..core.config import LARGE_INPUT_BYTES
 from .registry import ToolSpec
 
 
@@ -15,7 +16,7 @@ class Empty(Contract):
 
 class WriteArtifact(Contract):
     path: str = Field(max_length=200)
-    content: str | None = Field(default=None, min_length=1, max_length=3000)
+    content: str | None = Field(default=None, min_length=1, max_length=LARGE_INPUT_BYTES)
     sections: dict[str, str] | None = Field(default=None, min_length=1, max_length=32)
     mode: Literal["replace", "append", "repair"] = "replace"
     expected_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
@@ -140,7 +141,7 @@ def attach_artifact_tools(registry, workspace):
 
     for name, description, schema, output, handler in (
         ("get_artifact_contract", "读取当前阶段固定 YAML 契约及本轮允许修复的路径。", Empty, ContractResult, specification),
-        ("write_artifact", "写入草稿。sections 为章节名到正文的对象，或 content 为 Markdown，二选一。含标题最多3000字符。append 或 repair 传最新 expected_hash。repair 只用 sections 补缺节和空节。outline 仅预检。", WriteArtifact, DraftResult, write),
+        ("write_artifact", f"写入草稿。sections 为章节名到正文的对象，或 content 为 Markdown，二选一。每次参数总计最多 {LARGE_INPUT_BYTES} UTF-8 字节。长文按章节分批。append 或 repair 传最新 expected_hash。repair 只用 sections 补缺节和空节。outline 仅预检。", WriteArtifact, DraftResult, write),
         ("read_artifact", "读取当前阶段的文件与校验错误，不读取其他阶段草稿。", ArtifactPath, ReadResult, read),
         ("read_upstream_artifact", "只读授权且完整校验的上游产物；不接受任意文件路径。", UpstreamId, ReadResult, upstream),
     ):

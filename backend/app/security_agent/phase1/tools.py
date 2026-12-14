@@ -3,7 +3,7 @@ import json
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ..core.paging import fit_page, result_fragment
 from ..core.errors import AgentError
@@ -53,6 +53,30 @@ class Summary(Contract):
     history:dict
     tasks:dict
     limitations:tuple[str,...]
+
+class ProfileInput(ProjectProfile):
+    """Accept unambiguous wire variants without relaxing stored profile validation."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_input(cls, raw):
+        if not isinstance(raw, dict):
+            return raw
+        data = dict(raw)
+        missing = [key for key in ("build_systems", "frameworks") if key not in data]
+        if missing and isinstance(data.get("unknowns"), (list, tuple)) and data["unknowns"]:
+            for key in missing:
+                data[key] = []
+            data["unknowns"] = [*data["unknowns"], "画像未提供以下字段，尚未核实：" + "、".join(missing)]
+        for key in ("frameworks", "build_systems"):
+            if isinstance(data.get(key), (tuple, list)):
+                data[key] = [
+                    {("value" if k == "name" else k): v for k, v in item.items()}
+                    if isinstance(item, dict) and "name" in item and "value" not in item else item
+                    for item in data[key]
+                ]
+        return data
+
 
 class SavedProfile(Contract):
     saved:Literal[True]=True
@@ -141,7 +165,7 @@ def attach_recon_tools(registry,recon,task=None):
             combined = dict(recon.state.component_drafts)
             combined.update({str(c.component_id):c for c in args.components})
             args = ProjectProfile.model_validate({**args.model_dump(), "components":list(combined.values())})
-        recon.accept_profile(args)
+        recon.accept_profile(args.model_dump())
         return {'status':'complete','data':{'saved':True,'snapshot_id':str(recon.operation.snapshot_id)}}
     def append(args,context):
         context.check_deadline();row,ref,next_cursor=recon.append_inventory(args.cursor)
@@ -152,7 +176,7 @@ def attach_recon_tools(registry,recon,task=None):
         ('get_component_metadata','分页读取全部程序确定的组件边界，不按目录断言职责。',Page,MetadataPage,components),
         ('get_recon_task_results','按 next_cursor 原样继续。超大记录以 fragment 分段返回，读完最后一段才算完成。',ResultsPage,TaskResults,results),
         ('stage_profile_components','组件过多时分批暂存组件，同 ID 后一次覆盖。最后提交画像的 components 可为空，程序合并后完整校验。',DraftBatch,DraftCount,stage),
-        ('submit_project_profile','提交统一Project Profile；严格区分事实、推断和未知，引用程序来源。',ProjectProfile,SavedProfile,profile),
+        ('submit_project_profile','提交画像。languages[].value 逐项照录 summary.languages，空则 Other。build_systems 和 frameworks 每项含 value、basis、source_reference_ids，无资料传 []。declared_dependencies 只填本组件清单中的 package，无法核实请留空并在 unknowns 说明。',ProfileInput,SavedProfile,profile),
         ('append_file_inventory','按顺序写入20个程序核验资产；cursor从0开始按next_cursor继续，直至无下一页。禁止替换资产表。',InventoryPage,InventoryResult,append)]
     for name,description,kinds in (
         ('detect_language','依据文件扩展名和完整资产信息识别语言。',{'file'}),

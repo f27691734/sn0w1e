@@ -53,7 +53,7 @@ def test_no_guessing_content_or_markup():
     with pytest.raises(AgentError, match="duplicate"):
         normalize("## Facts\nabc\n## 事实\ndef", req)
     for entries in ({"Facts": "  "}, {"Facts": "value", "事实": "again"}, {"foreign": "value"},
-                    {"Facts": "body\n## Unknowns"}, {"Facts": "x" * 3001}):
+                    {"Facts": "body\n## Unknowns"}, {"Facts": "长" * 16001}):
         with pytest.raises(AgentError):
             render_segments(entries, req)
     for fields in ({}, {"sections": {}}, {"sections": {"Facts": "x"}, "content": "y"}):

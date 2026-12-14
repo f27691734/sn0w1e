@@ -7,6 +7,7 @@ from typing import Callable
 from pydantic import BaseModel,ValidationError
 from app.strict_json import InvalidJSON, decode_json
 
+from ..core.config import LARGE_INPUT_BYTES
 from ..core.paging import schema_for_model
 from ..core.errors import AgentError, ExecutionStopped, LeaseLost
 from ..schemas.common import Phase, ResultStatus, ToolResult
@@ -54,8 +55,14 @@ class ToolRegistry:
         if spec is None or Phase(phase) not in spec.phases:
             return rejected("tool_not_authorized")
         try:
-            limit = 48000 if name == "submit_project_profile" else 16000
-            if len(arguments.encode()) > limit:
+            limit = LARGE_INPUT_BYTES if name in {"submit_project_profile", "write_artifact"} else 16000
+            size = len(arguments.encode())
+            if size > limit:
+                if name == "write_artifact":
+                    return rejected("tool_input_invalid", limitations=(
+                        f"本次 {size} UTF-8 字节，含参数上限 {limit}。本次未写入。按章节拆分，每批建议不超过 2500 个汉字。"
+                        "新文件首批 replace，后续 append 并携带上一批 content_hash 作为 expected_hash。局部修复继续用 repair。",
+                    ))
                 return rejected("tool_input_invalid", limitations=(
                     f"工具参数超过 {limit} UTF-8 字节，请精简重复描述，保留必需字段与来源。",
                 ))
@@ -65,6 +72,8 @@ class ToolRegistry:
             return rejected("tool_input_invalid", limitations=(str(exc),))
         except ValidationError as exc:
             issues=tuple('.'.join(map(str,error['loc']))+': '+error['type'] for error in exc.errors(include_input=False,include_url=False)[:8])
+            if name == "submit_project_profile" and any(i.startswith(("frameworks.", "build_systems.")) for i in issues):
+                issues += ("每项必须有非空 value 和 basis。observed 或 inferred 还要附已交付的 source_reference_ids。",)
             return rejected("tool_input_invalid",limitations=issues)
         except (TypeError, ValueError):
             return rejected("tool_input_invalid")

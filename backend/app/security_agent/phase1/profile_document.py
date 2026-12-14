@@ -44,7 +44,7 @@ def render_missing_facts(workspace, profile, errors, observe):
         lines.append(f"- {value} {links}")
     body = "\n".join(lines)
     addition = "\n\n## Facts\n\n" + body + "\n"
-    if len(addition) > 3000 or row.size_bytes + len(addition.encode()) > MAX_ARTIFACT_BYTES or not substantive(body):
+    if row.size_bytes + len(addition.encode()) > MAX_ARTIFACT_BYTES or not substantive(body):
         return skipped("size_or_substance")
     try:
         ReferenceResolver(op, execution, {}).check(body)

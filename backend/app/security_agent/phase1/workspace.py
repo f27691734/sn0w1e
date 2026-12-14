@@ -129,7 +129,7 @@ class ReconWorkspace:
                 raise AgentError("recon_component_dependency_unverified", tool_guidance=(
                     f"components[{index}].declared_dependencies 未核实的下标 {invalid[:10]}。",
                     f"请分页读取 read_dependency_manifest，按 component_id={component.component_id} "
-                    "逐字核对 package。其他组件、导入名和推断依赖不可代替该组件声明。",
+                    "逐字核对 package。其他组件、导入名和推断依赖不可代替该组件声明。未核实的项移至 unknowns。",
                 ))
             if component.responsibility.basis=='inferred':
                 relevant=[]
@@ -147,9 +147,25 @@ class ReconWorkspace:
         if profile.project_id!=self.operation.project_id:raise AgentError('recon_profile_scope_invalid')
         expected={row['component_id'] for row in self.cache()['components']}
         if {str(row.component_id) for row in profile.components}!=expected:raise AgentError('recon_component_coverage_incomplete')
-        self.validate_components(profile.components)
-        expected_languages=set(self.cache()['summary']['languages']) or {'Other'}
-        if {item.value for item in profile.languages}!=expected_languages:raise AgentError('recon_language_profile_invalid')
+        expected_languages = set(self.cache()['summary']['languages']) or {'Other'}
+        names = {name.casefold(): name for name in expected_languages}
+        languages = tuple(item.model_copy(update={"value": names.get(item.value.strip().casefold(), item.value)})
+                          for item in profile.languages)
+        invalid = [i for i, item in enumerate(languages) if item.value not in expected_languages]
+        missing = sorted(expected_languages - {item.value for item in languages})
+        hints = ()
+        if invalid or missing:
+            hints = (f"languages[].value 必须覆盖 {sorted(expected_languages)}。错误下标 {invalid}，缺少 {missing}。"
+                     "按 get_recon_summary 的 summary.languages 填写，空集合用 Other。保留真实来源。",)
+        try:
+            self.validate_components(profile.components)
+        except AgentError as exc:
+            if hints and exc.code == "recon_component_dependency_unverified":
+                raise AgentError(exc.code, tool_guidance=exc.tool_guidance + hints) from None
+            raise
+        if hints:
+            raise AgentError("recon_language_profile_invalid", tool_guidance=hints)
+        profile = profile.model_copy(update={"languages": languages})
         for category in ('languages','build_systems','project_types','frameworks','runtime_types','historical_signals','facts','inferences'):
             self.check_assessments(getattr(profile,category))
         self.update(profile=profile, component_drafts={})

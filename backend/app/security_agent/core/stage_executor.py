@@ -1,6 +1,7 @@
 """Fresh, scoped model/tool graph with typed task and artifact submissions."""
 
 import hashlib
+import re
 import time
 import json
 from typing import TypedDict
@@ -11,11 +12,33 @@ from app.strict_json import decode_json
 
 from ..schemas.common import StageSubmission
 from ..tools.artifact_tools import ArtifactPath
+from .config import LARGE_INPUT_BYTES
 from .structured_output import validate_output
 from .checkpoint import SessionCheckpointer
 from .context_manager import bounded_result, reduce_history, wire_size
 from .errors import AgentError
 from .state import SessionState
+
+
+def public_input_diagnostic(result, arguments):
+    """Retain bounded metadata when the full private conversation rotates."""
+    if result.tool_id not in {"submit_project_profile", "write_artifact"} or not result.error_code:
+        return {}
+    info = {"argument_bytes": len(arguments.encode())}
+    if result.error_code == "tool_input_invalid":
+        info["argument_limit_bytes"] = LARGE_INPUT_BYTES
+        # Never echo unknown keys, raw values or free-form error messages.
+        fields = ("build_systems", "frameworks", "languages", "content", "sections", "expected_hash")
+        info["fields"] = [key for key in fields if any(
+            line.startswith((key + ".", key + ":")) for line in result.limitations)]
+        info["issues"] = [line for line in result.limitations if re.fullmatch(
+            r"(?:build_systems|frameworks|languages|content|sections|expected_hash)"
+            r"(?:\.[0-9]{1,3}(?:\.(?:value|basis|source_reference_ids))?)?"
+            r": (?:missing|string_too_long|string_too_short|list_type|tuple_type|string_type|value_error)", line)]
+    if result.error_code in {"recon_language_profile_invalid", "recon_component_dependency_unverified"}:
+        info["fields"] = [key for key in ("languages", "components")
+                          if any(line.startswith(key + "[") for line in result.limitations)]
+    return {"input_diagnostic": info}
 
 
 class Channels(TypedDict):
@@ -394,6 +417,7 @@ coverage-ledger.md用append_coverage_ledger读next_cursor分页写全部资产�
                     "execution_status": result.status.value,
                     "delivery_status": delivered.status.value,
                     "error_code": result.error_code,
+                    **public_input_diagnostic(result, arguments),
                     "delivery_limit": delivered.data.get("delivery_limit") if delivered is not result else None,
                     "elapsed_ms": round((time.monotonic() - started) * 1000),
                 },

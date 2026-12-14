@@ -3,6 +3,9 @@ from pydantic import Field
 from ..schemas.common import Contract
 
 
+LARGE_INPUT_BYTES = 48000
+
+
 class ExecutionPolicy(Contract):
     auxiliary_static: bool = True
     max_iterations: int = Field(default=48, ge=2, le=256)

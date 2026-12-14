@@ -2,6 +2,7 @@
 import re
 
 from ..core.errors import AgentError
+from ..core.config import LARGE_INPUT_BYTES
 from .validator import HEADING, sections, substantive, visible_lines
 
 
@@ -110,8 +111,8 @@ def render_segments(values, requirement):
         mapped[title] = text
     body = "\n\n".join("## " + title + "\n\n" + mapped[title]
                          for title in requirement.required_sections if title in mapped)
-    if len(body) > 3000:
-        raise AgentError("artifact_section_size_limit", tool_guidance=("拆分章节，每次写入含标题不超过3000字符。",))
+    if len(body.encode()) > LARGE_INPUT_BYTES:
+        raise AgentError("artifact_section_size_limit", tool_guidance=(f"拆分章节，每次写入含标题不超过 {LARGE_INPUT_BYTES} UTF-8 字节。",))
     try:
         body = normalize(body, requirement)
         parsed, _ = sections(body)

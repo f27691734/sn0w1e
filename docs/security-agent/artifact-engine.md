@@ -42,7 +42,7 @@ flowchart TD
 新增工具：
 
 - `get_artifact_contract`：读取本阶段契约、允许修复路径和授权上游 ID。
-- `write_artifact`：真实写入 Markdown；一次最多 3000 字符，长文可使用 append。
+- `write_artifact`：真实写入 Markdown；每次工具参数及渲染后的章节片段分别不超过 48,000 UTF-8 字节，长文可使用 append。
 - `read_artifact`：按字节窗口读取本阶段修订和错误。
 - `read_upstream_artifact`：按字节窗口只读授权、完整校验过的上游产物。
 
