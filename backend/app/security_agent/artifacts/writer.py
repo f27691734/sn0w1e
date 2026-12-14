@@ -10,6 +10,13 @@ from .store import MAX_STAGE_BYTES
 from .validator import parse_document
 
 
+def append_markdown(body: str, fragment: str) -> str:
+    """Keep a new Markdown section separate without splitting ordinary continuations."""
+    if body and not body.endswith(("\n", "\r")) and fragment.startswith(("## ", "##\t")):
+        return body + "\n\n" + fragment
+    return body + fragment
+
+
 class ArtifactWriter:
     def __init__(self, session, store, operation, work, contract, execution):
         self.session, self.store, self.operation, self.work = session, store, operation, work
@@ -37,7 +44,7 @@ class ArtifactWriter:
                     "追加前请调用 read_artifact，并将返回的 content_hash 填入 expected_hash。不要重复已保存段落。",
                 ))
             _, body = parse_document(self.store.read(previous))
-            content = body + content
+            content = append_markdown(body, content)
         elif mode != "replace":
             raise AgentError("artifact_write_mode_invalid")
         if content.startswith("---") or "\x00" in content:

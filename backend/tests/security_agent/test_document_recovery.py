@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.llm.adapter import FunctionCall, ModelMessage, ToolCall
+from app.security_agent.artifacts.writer import append_markdown
 from app.security_agent.artifacts.store import ArtifactStore
 from app.security_agent.artifacts.validator import parse_document, sections
 from app.security_agent.models import ArtifactRecord, Event, WorkItem
@@ -20,7 +21,7 @@ def tool(name, **args):
         name=name, arguments=json.dumps(args, ensure_ascii=False)))])
 
 
-def fixture(actions, title="Inferences", fact=None):
+def fixture(actions, title="Inferences", fact=None, *, tight_append=False):
     def mutate(message, initial, messages):
         if initial.get("task"):
             return message
@@ -32,6 +33,8 @@ def fixture(actions, title="Inferences", fact=None):
                 return tool(call.name, **args)
             if call.name == "write_artifact" and args["path"] == PATH:
                 args["content"] = args["content"].replace("## " + title, "### " + title)
+                if tight_append:
+                    args["content"] = args["content"].rstrip()
                 return tool(call.name, **args)
             return message
         action = actions.pop(0) if actions else "submit"
@@ -43,8 +46,9 @@ def fixture(actions, title="Inferences", fact=None):
             results = [json.loads(m["content"]) for m in messages if m.get("role") == "tool"]
             digest = next(r["data"]["content_hash"] for r in reversed(results)
                           if r.get("data", {}).get("path") == PATH)
+            prefix = "" if tight_append else "\n\n"
             return tool("write_artifact", path=PATH, mode="append", expected_hash=digest,
-                        content=f"\n\n## {title}\n\n模拟整理：程序已生成完整资产目录并执行独立元数据子任务。")
+                        content=f"{prefix}## {title}\n\n模拟整理：程序已生成完整资产目录并执行独立元数据子任务。")
         return message
     return wire_phase1(mutator=mutate)
 
@@ -155,3 +159,32 @@ def test_unsafe_or_incomplete_facts_stay_in_normal_repair(repository, fact):
         work = session.scalar(select(WorkItem))
         assert work.artifact_state["repair_count"] == 3
         assert len(validated(session)) == 4
+
+
+def test_facts_heading_at_append_boundary(repository):
+    model, _ = fixture(["submit", "append", "submit"], title="Facts", fact="太短", tight_append=True)
+    identifier, _ = start_phase1(repository, model)
+    state = drain(repository, identifier, model, 200)
+    assert state.status == "phase_1_completed", state.error_code
+    with repository[0]() as session:
+        revisions = session.scalars(select(ArtifactRecord).where(
+            ArtifactRecord.path == PATH).order_by(ArtifactRecord.revision)).all()
+        first, final = [parse_document(ArtifactStore().read(row))[1] for row in revisions]
+        assert not first.endswith("\n")
+        assert final.startswith(first + "\n\n## Facts\n")
+        assert "Facts" in sections(final)[0]
+        assert len(validated(session)) == 5
+
+
+def test_consecutive_headings_and_exact_continuations():
+    body = "First paragraph"
+    for title in ("Facts", "Inferences", "Unknowns"):
+        body = append_markdown(body, f"## {title}\nParagraph without trailing newline")
+    assert list(sections(body)[0]) == ["Facts", "Inferences", "Unknowns"]
+    for before, fragment in [
+        ("text", " continued"), ("text", "\n## Facts"), ("text\n", "## Facts"),
+        ("text", "### Facts"), ("text", "literal ## Facts"), ("text", "##fragment"),
+    ]:
+        assert append_markdown(before, fragment) == before + fragment
+    fenced = append_markdown("```md", "## Facts\n```")
+    assert "Facts" not in sections(fenced)[0]
