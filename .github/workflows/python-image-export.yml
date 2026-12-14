@@ -21,9 +21,23 @@ jobs:
           file=python-3.12-trixie-linux-amd64.tar.gz
           docker pull --platform linux/amd64 "$ref"
           docker tag "$ref" "$image"
-          docker save "$image" | gzip -1 > "$file"
+          docker save --platform linux/amd64 "$image" | gzip -1 > "$file"
           docker load -i "$file"
-          test "$(docker image inspect "$image" --format '{{.Id}}')" = sha256:4b502419f19b8e1b9add8c2d6a9d86bd06afac0e1b9ec379fdd53b588a5b3a12
+          # The containerd store reports an index or manifest ID, classic Docker a config ID.
+          # Verify the pinned config blob in the actual docker-load archive.
+          python3 - "$file" <<'PYTHON'
+          import tarfile, json, hashlib, sys
+          with tarfile.open(sys.argv[1]) as archive:
+              manifest = json.load(archive.extractfile("manifest.json"))
+              assert len(manifest) == 1, manifest
+              entry = manifest[0]
+              print(entry["RepoTags"], len(entry["Layers"]), entry["Config"])
+              assert any(tag.endswith("python:3.12-trixie") for tag in entry["RepoTags"])
+              blob = archive.extractfile(entry["Config"]).read()
+              assert hashlib.sha256(blob).hexdigest() == "4b502419f19b8e1b9add8c2d6a9d86bd06afac0e1b9ec379fdd53b588a5b3a12"
+              cfg = json.loads(blob)
+              assert (cfg["os"], cfg["architecture"]) == ("linux", "amd64")
+          PYTHON
           docker run --rm --network none --user 10001:10001 "$image" sh -ec '
             test "$(uname -m)" = x86_64
             test "$(python3 --version)" = "Python 3.12.16"
