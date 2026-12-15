@@ -27,7 +27,7 @@
 | R3 早期规范实验 | 10 个主题、12 项离线语法检查，曾以整改前 4 项、后 0 项为实验目标 | 历史对照，不计入当前 Web 结果 |
 | [R3 CodeAgent](../backend/sn0w1e_runtime/CODE.md) | 指定片段和约定，两个教学用例各有整改前后版本 | 内网对照结果为前 2 项明确偏差、后 2 项符合。命令参数边界和 shell 解释应分别表述，不能据此推断运行影响 |
 | R4 效果验证 | 对照结果与人工处置、时间和资源 | 进行中。尚无跨项目的人工标注基线 |
-| R5 Web 接入 | 用户要求提前接入现有 Web，已从指定片段推进到自动规划 | 代码已接通。本次真实任务尚待终态、人工裁决及导出验收 |
+| R5 Web 接入 | 用户要求提前接入现有 Web，已从指定片段推进到自动规划 | 代码已接通。本次真实任务已到 `report / partial`。网页报告、人工裁决及导出一致性尚待核验 |
 | R6 回归与退役决策 | 验证离线更新、留存、回退和容量，再决定历史入口的去留 | 待开展，未批准删除历史数据 |
 
 R3 材料版沿用[证据标准](../backend/app/security_agent/skills/repo-security-audit/references/evidence-standard.md)和[报告结构](../backend/app/security_agent/skills/repo-security-audit/references/finding-schema.md)中的概念区分。参考 [CWE 映射指导](https://cwe.mitre.org/documents/cwe_usage/guidance.html)与 [SARIF](https://json.schemastore.org/sarif-2.1.0.json)。材料版不新增 CVSS 或执行 SARIF 互转。Web 版另有人工确认时的可选评分。
@@ -66,7 +66,7 @@ R3 材料版沿用[证据标准](../backend/app/security_agent/skills/repo-secur
 
 ## Web 项目审阅性能记录
 
-- [当前小样本](project-status.md)保留两次快照、7 次完成记录和 6 次完整计时。10～20 分钟为目标。即使模型有缓存，CLI 调用总数、模型请求数、输入费用和等待时间仍应独立统计。
+- [当前小样本](project-status.md)保留初审、复核及终态三次快照。早期的 7 次完成记录包含在最终核对的 43 条容器记录中。整单耗时 150.93 分钟，未达到 10～20 分钟目标。即使模型有缓存，CLI 调用总数、模型请求数、输入费用和等待时间仍应独立统计。
 - [认领](../backend/app/code_review/workflow.py#L33)以项目为单位，[复核](../backend/app/code_review/project.py#L245)在本项目初审结束后开始，[桥接](../backend/sn0w1e_runtime/web_bridge.py#L85)为单实例串行。单纯增加 Worker 无法使一个作业内的调用重叠。若试验调度变更，使用虚构工作项对照 1、2、4 路，先验证账号、会话和工作目录隔离。覆盖率、首条结果、整单时长、退避、取消、回执幂等和峰值内存都需要核对。
 - 生产目标涉及十万级文件。按小样本均值、每文件恰好一个非空片段且每项两轮，单路线性外推约 431 天。该数字仅揭示容量风险。ZIP 上限、重复校验 I/O、归档容量与项目构成都会改变结果。合并处理、回执复用的正确性没有验收，不能承诺大仓库性能。
 - [辅助材料](../backend/app/code_review/project.py#L177)的相关性、引用与最终结论需人工抽样。空结果和有分歧的结论都应纳入样本。专项企业知识与案例库等待流程通过验收后再扩展。
