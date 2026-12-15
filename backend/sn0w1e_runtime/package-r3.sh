@@ -2,10 +2,10 @@
 # Build on Linux x86_64 with CPython 3.12. Never take files from a deployed task root.
 set -euo pipefail
 cd "$(dirname "$0")"
-dest=$(realpath -m "${1:-/tmp/sn0w1e-r3.zip}")
+dest=$(realpath -m "${1:-/tmp/sn0w1e-r3-code.zip}")
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-pkg=$tmp/sn0w1e-r3
+pkg=$tmp/sn0w1e-r3-code
 mkdir "$pkg"
 opts=()
 if [[ -n ${R3_WHEELS:-} ]]; then opts+=(--no-index --find-links "$R3_WHEELS"); fi
@@ -18,6 +18,14 @@ cp review/{__init__,cli,analysis,batch,contracts,report}.py "$pkg/review/"
 cp review/knowledge/{manifest.json,SKILL.md} "$pkg/review/knowledge/"
 cp review/knowledge/baseline/*.json "$pkg/review/knowledge/baseline/"
 cp review/examples/findings.json "$pkg/review/examples/"
+cp save-audit.py test_coding.py CODE.md "$pkg/"
+mkdir -p "$pkg/coding/skill/references" "$pkg/coding/demo/"{before,after}
+cp coding/{__init__,inputs,policy,report,cli}.py "$pkg/coding/"
+cp coding/skill/{rules.json,SKILL.md} "$pkg/coding/skill/"
+cp coding/skill/references/*.md "$pkg/coding/skill/references/"
+for mode in before after; do
+  cp coding/demo/"$mode"/{ContactController,ContactService}.java "$pkg/coding/demo/$mode/"
+done
 chmod -R a+rX "$pkg"
 python3 -m zipfile -c "$dest" "$pkg"
 python3 -m zipfile -t "$dest"

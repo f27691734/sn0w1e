@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "groups": ["web", "identity", "files", "data", "memory", "concurrency", "crypto", "privacy", "system"],
   "fallback": {
     "name": "其他已报告问题",

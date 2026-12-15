@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+caller=$PWD
 cd "$(dirname "$0")"
 fail() { echo "$*" >&2; exit 2; }
 image=${R3_IMAGE:-${R2_IMAGE:-sn0w1e/agent-base:py312-ca1.2615.02.05-r1}}
@@ -19,10 +20,12 @@ case "$action" in
         fail 'Use private directories owned by container UID 10001, mode 700'
     done
     echo "R3 state ready $state"; exit 0 ;;
-  test|catalog|schema|list) [[ $# == 1 ]] || fail 'Unexpected arguments' ;;
+  audit) [[ $# == 2 ]] || fail 'audit DIR|ZIP' ;;
+  demo) [[ $# == 2 && ( "$task" == before || "$task" == after ) ]] || fail 'demo before|after' ;;
+  policies|test|catalog|schema|list) [[ $# == 1 ]] || fail 'Unexpected arguments' ;;
   import|start|resume|retry|logs|status|report|review|cancel|stats|clean|archive)
     [[ "$task" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || fail 'Invalid task ID' ;;
-  *) echo 'init | test | catalog | schema | import ID [--simulate] < file.json | start/resume ID [--step] [--detach] [--simulate] | list | status/logs/stats/cancel/clean/archive ID | retry ID --finding F01 --accept-replay | report ID --format html|md|json | review ID --finding F01 --verdict needs_info --reviewer ALIAS < note.txt'; exit 2 ;;
+  *) echo 'audit DIR|ZIP | demo before|after | policies | init | test | catalog | schema | import ID [--simulate] < file.json | start/resume ID [--step] [--detach] [--simulate] | list | status/logs/stats/cancel/clean/archive ID | retry ID --finding F01 --accept-replay | report ID --format html|md|json | review ID --finding F01 --verdict needs_info --reviewer ALIAS < note.txt'; exit 2 ;;
 esac
 key=$(realpath -m -- "$state" | sha256sum | cut -c1-20)
 name="sn0w1e-r3-$key"
@@ -39,7 +42,28 @@ opts=(--rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privil
       --tmpfs /tmp:rw,nosuid,nodev,size=512m -w /app)
 files=(probe.py process.py protocol.py workflow.py governance.py review vendor)
 case "$action" in
-  test) files+=(managed.py test_probe.py test_workflow.py test_r2.py test_r3.py) ;;
+  test) files+=(managed.py test_probe.py test_workflow.py test_r2.py test_r3.py coding test_coding.py save-audit.py) ;;
+  audit|demo|policies)
+    # Isolated parser. No credentials, writable project mount or model access.
+    files+=(coding)
+    opts+=(--read-only)
+    mode=$action
+    if [[ $action == demo ]]; then
+      mode=$task
+    elif [[ $action == audit ]]; then
+      [[ "$task" == /* ]] || task="$caller/$task"
+      [[ ! -L "$task" ]] || fail 'Use a regular archive or directory'
+      src=$(realpath -e -- "$task")
+      if [[ -f "$src" ]]; then
+        mode=zip
+        opts+=(-i)
+      elif [[ -d "$src" && "$src" != / && "$src" != *[:,]* ]]; then
+        mode=directory
+        opts+=(--mount "type=bind,source=$src,target=/input,readonly")
+      else
+        fail 'Use a source directory or ZIP'
+      fi
+    fi ;;
   catalog|schema) ;;
   *)
     for dir in "$state/jobs" "$state/decisions"; do
@@ -80,6 +104,8 @@ case "$action" in
              --mount "type=bind,source=$cac,target=/home/runner/.cac")
     fi
     opts+=(--name "$name" --label "sn0w1e.r3.root=$key" --label "sn0w1e.r3.task=$task")
+    export R2_IDLE_SECONDS=${R2_IDLE_SECONDS:-600} R2_CALL_SECONDS=${R2_CALL_SECONDS:-1200}
+    export R2_TASK_SECONDS=${R2_TASK_SECONDS:-7200}
     for var in CALL_SECONDS IDLE_SECONDS TASK_SECONDS WORK_MIB FREE_MIB LOG_KIB PREFLIGHT_RETRIES; do
       opts+=(-e "R2_$var")
     done ;;
@@ -89,9 +115,20 @@ for f in "${files[@]}"; do
   opts+=(-v "$PWD/$f:/app/$f:ro")
 done
 opts+=(--network "$network" -e PYTHONPATH=/app/vendor)
+if [[ $action == policies || $action == audit || $action == demo ]]; then
+  run=(docker run "${opts[@]}" --entrypoint /usr/bin/timeout "$id" -k 5s 300s python3 -B -m coding.cli "$mode")
+  if [[ $mode == policies ]]; then
+    exec "${run[@]}"
+  elif [[ $mode == zip ]]; then
+    "${run[@]}" < "$src" | python3 -I -B save-audit.py
+  else
+    "${run[@]}" | python3 -I -B save-audit.py
+  fi
+  exit 0
+fi
 if [[ $action == test ]]; then
   echo 'SIMULATION ONLY'
-  exec docker run "${opts[@]}" "$id" python3 -B -m unittest -v test_probe test_workflow test_r2 test_r3
+  exec docker run "${opts[@]}" "$id" python3 -B -m unittest -v test_probe test_workflow test_r2 test_r3 test_coding
 fi
 if [[ $action == start || $action == resume || $action == retry ]]; then
   for n in {1..6}; do
