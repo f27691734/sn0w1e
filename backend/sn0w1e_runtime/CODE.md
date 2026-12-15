@@ -1,72 +1,77 @@
-# R3 1.1 · 源码规范检查
+# R3 · CodeAgent 教学验收与整改复核
 
-用目录或 ZIP 开始，不需要先有报告。目标是把可重复的编码规范偏差定位到源码，并提供人工核对清单。检查器使用 Tree-sitter 语法树，在无网络的临时容器内读取文件。它不会执行仓库脚本或安装项目依赖。源码检查默认不调用模型，不挂载 .cac，不访问 R0～R3 任务状态。旧的 [材料复核](R3.md) 独立保留。
+本版在命令行运行。源码入口只使用 CodeAgent 判断用户指定的编码约定。没有 Tree-sitter、Semgrep、正则匹配或静态结果回退。内置两组小型 Java 和 MyBatis 教材，可独立检查每个版本。外部输入限已知整改项的脱敏前后片段，不接受无清单的任意仓库自动找漏洞。没有前端或数据库迁移。
 
 ## 内网安装
 
-沿用 Linux amd64、本机 Docker、Bash 4.4+、Python 3.6+ 宿主机和已有的 sn0w1e/agent-base:py312-ca1.2615.02.05-r1。容器使用 Python 3.12、GNU timeout、UID 10001。包内包含五个语言解析器及其运行依赖，不需要安装 Java。将 sn0w1e-r3-code.zip 传入内网，在数据盘的私有目录解压。应用目录与源码目录分开，特别不要把待检查的材料放进 vendor、review 或 coding。
+使用原有的 Linux amd64 Docker 主机、Bash 4.4+、Python 3.6+ 和已验收镜像 `sn0w1e/agent-base:py312-ca1.2615.02.05-r1`。容器 Python 为 3.12，UID 10001。沿用 R0 登录目录，不需要重新构建镜像。数据目录需要本机 rootful Docker、无 UID 重映射。使用新目录保留旧任务。中转站提供同名 ZIP 后执行。
 
 ```bash
+set -e
 umask 077
-python3 -m zipfile -e sn0w1e-r3-code.zip .
-cd sn0w1e-r3-code
+cd /data_disk/w00918904/sn0w1e
+curl -fSL http://10.169.61.148:9999/sn0w1e-r3-ai.zip -o sn0w1e-r3-ai.zip
+python3 -m zipfile -e sn0w1e-r3-ai.zip .
+cd sn0w1e-r3-ai
 chmod 644 ./*.py
-chmod -R a+rX review coding vendor
+chmod -R a+rX review skills classroom vendor
+export R3_STATE=/data_disk/w00918904/sn0w1e/r3-ai-state
+bash r3.sh init
 bash r3.sh test
 bash r3.sh policies
-bash r3.sh demo before
-bash r3.sh demo after
+bash accept-r3.sh --simulate
 ```
 
-test 共 92 项，policies 列出实际执行的规则。catalog 仍列出原材料复核的 30 类知识。每次检查打印一个独立的 Reports 路径，重复运行不会覆盖上一次报告。测试用源码在 coding/demo 下，前后两组分别独立编译，无网络服务，不含真实联系信息。无需编译即可运行检查。
-
-| 样例 | 预期 |
-| --- | --- |
-| before/ContactController.java 第 7 行 | LOG-02 动态日志。此虚构样例实际输出了联系方式，规则只看到字符串组合。 |
-| before/ContactService.java 第 9 行 | CRY-01 旧摘要。仅作为演示回执，需核对兼容例外，不能认定为口令或认证问题。 |
-| 同文件第 10、12 行 | DATA-01 字符集未显式指定，LOG-03 直接打印堆栈。 |
-| after | 同样两个文件检查完成，待复核为 0。只代表这组规则未命中。 |
-
-## 检查自己的代码
-
-任选一个命令，路径相对于发起命令时所在的目录。ZIP 从宿主机标准输入传入，对 root 私有文件无需调整权限。目录以只读方式挂载，容器用户需要读取和遍历权限。请使用专用源码快照，不挂载主目录、设备、系统目录或活动工作区。共享环境建议用 ZIP。输入目录和归档都不会被改写。
+所有离线命令都不挂载账号。每个新终端重新设置 R3_STATE 和原 R0_CAC_DIR。确认 .cac 是已登录的专用账号目录，UID 10001、权限 700，不能与其他任务并发共用。仅在批准的内网运行。CodeAgent 用户级配置可能加载 hooks、保存历史，事先核实账号设置和留存策略。无需提供密码或令牌。
 
 ```bash
-bash r3.sh audit /data_disk/w00918904/sn0w1e/project.zip
-bash r3.sh audit ./coding/demo/before
+test -n "${R0_CAC_DIR:-}" && test -d "$R0_CAC_DIR" && bash accept-r3.sh --live
 ```
 
-- audit.html 可离线打开。目录按条目跳转，记录位置、语法观察、例外和整改建议，文件清单可展开。
-- audit.md 适合终端。audit.json 包含清单、相对路径、已读取文件的 SHA-256、行号、规则和检查状态。清单摘要用于本地对照，不是签名，也未涵盖未读取文件的内容。报告包含本地路径，请按内部材料保管。
-- review-001.json 等是可选复核输入，每批最多 100 条。文件内只含固定规则文案、语法类型、序号与清单摘要，不含原路径、源码或标识符。用同一报告目录和 F 编号对应本地位置。没有命中时不生成复核批次。
-- 退出码 0 表示至少检查一个支持的文件，未发生受阻。即使命中规则也返回 0。3 表示检查有缺口或没有支持的文件，报告仍保留。其他非零退出码需核对解析、容器或磁盘错误。检查先写临时目录，收到完整结束记录后才发布。
+## 验收规则
 
-## 范围与限制
+验收脚本按顺序发起两个独立任务。每版两个单独会话，通常共 4 次调用，每个会话只允许再纠正一次格式。模拟模式固定显示“模拟结果”，只检验流程，不能产生审核结论。真实模式验证每一项判定、关键证据行、待人工状态及调用次数。预期结果只在宿主机的验收脚本中，模型看不到文件名、版本标签和预期结果。
 
-| 规则 | 固定语法范围 | 不作出的判断 |
+| 教材 | 整改前 | 整改后 |
 | --- | --- | --- |
-| LOG-01 / 02 / 03 | Java、Python、Go 的常见直接输出、日志首参数拼接或插值，Java、Python 堆栈输出，C/C++ 常见控制台函数 | 字段的敏感级别、脱敏结果与可见范围 |
-| CRY-01 | Java MessageDigest 字面量，Python hashlib 与 Go MD5/SHA-1 常见命名 | 实际密码学用途 |
-| DATA-01 / WEB-01 | Java 无参 getBytes、单参表单编解码 | 真实字符集及输入安全 |
-| FILE-01 / ACL-01 | Java File.createTempFile 和 C/C++ tmpfile，Java 常见文件对象的单参权限设置 | 文件归属和有效权限 |
-| SYNC-01 / MEM-01 | Java 特定对象名的旧线程接口，C++ 显式 new 和 delete | 线程安全、越界或释放后访问 |
-| AUTH-01 / SYS-01 | Java 常见口令组件名称的 getText，五种语言中的部分直接退出接口 | 身份认证结果和实际权限 |
+| SC-WEB-01 · MyBatis 业务值绑定 | before/mapper.xml 第 3 行用 `${name}` 做文本替换 | after/mapper.xml 第 3 行用 `#{name}` 绑定业务值 |
+| SC-OPS-01 · 打印标签参数 | before/DemoService.java 第 3 行向 Runtime.exec(String) 传入拼接字符串 | after/DemoService.java 第 3 行限定允许值，第 6 行采用独立参数 |
 
-详见 [10 个领域的人工规范](coding/skill/SKILL.md) 和 [规则库](coding/skill/rules.json)。CWE 仅作主题索引。实际命中以 coding/policy.py 中固定匹配逻辑为准。按语法和部分名称匹配，没有类型解析、宏展开、别名跟踪、跨函数数据流或项目业务逻辑判定。有同名误报和漏报，结果需人工判断。语法树不完整会将文件列为受阻，不发布不完整语法树上的判断。
+`Runtime.exec(String)` 不自动启动 Shell。教材说明未限定的字符串与参数边界问题，不能据此认定任意系统命令执行。demo-printer 是虚构程序，教材没有启动入口、数据库或服务监听。不要执行样例。验收不构造攻击输入，不运行 Java、SQL 或系统命令。模型判断与预期不一致会让验收脚本退出并保留原报告，不能用预期值替换真实输出。
 
-支持 UTF-8 的 .java、.py、.go、.c、.h（按 C）、.cpp、.cc、.cxx、.hpp、.hh、.hxx。不展开嵌套压缩包。当前是有限批次原型。单次最多 20,000 个文件和目录条目、64 MiB ZIP、每文件 2 MiB、累计读取 128 MiB、3,000 条记录、300 秒。目录递归最多 64 层。ZIP 不解压，重复名、越界路径、特殊文件拒绝。解析器不能读取的文件、链接和超限情况会明确列出或中断。请勿把不支持的文件计入已检查。未做十万文件性能验收。
+只运行一组时用 `bash r3.sh demo before` 或 `bash r3.sh demo after`。报告写入 `reports/任务号.随机后缀/audit.{json,md,html}`。新建任务时默认真实调用，模拟须显式加 `--simulate`。报告按明确偏差、待核实、符合和未完成判读分组，模型没有人工裁决权。
 
-## 可选的 CodeAgent 材料复核
+## 指定已知整改项
 
-只运行上面的命令即可得到源码报告。下面的 start 会用专用登录账号发起真实调用，可能消耗大量 Token。先确认没有其他任务共享账号、确认批次内容及配置。模型只判读规则与脱敏语法观察能支持什么结论，无法看到源码，无法独立确认语法之外的事实。批次按条目调用，每条最多一次自动格式纠正。先用 --step 仅执行一条。
+可先运行 `bash r3.sh audit classroom --simulate` 检查配对导入。参考 [changes.json](classroom/changes.json) 准备独立的整改材料目录，或者将目录内容打成 ZIP，清单位于根目录。目录内不要包含密钥、账号、原始客户数据、工作区、状态目录、符号链接或无关文件。目录需允许容器用户读取。ZIP 通过标准输入传递，无需给源目录加权限。
+
+| 字段 | 约束 |
+| --- | --- |
+| project / redacted | 项目别名和布尔 true。脱敏由提交者负责，程序不自动识别敏感信息 |
+| changes | 1 到 100 项，每项须提供独立 ID、已知整改要求和明确的前后位置 |
+| id / rule / title / requirement | 本批唯一 ID、单个 SC 条款、标题、业务验收要求。可用 `bash r3.sh policies` 查看 65 条约定 |
+| before / after | 两个不同相对路径。每个位置提供 path、start、end，物理行号从 1 开始，包含两端 |
+| context | 至多四个附加位置，例如同一变更的调用契约。只纳入获准向模型披露的最小内容 |
+
+每段最多 200 行。文件为 UTF-8 的 Java、XML、Python、C、C++、Go 源码，单文件至多 2 MiB，选中文件总量至多 32 MiB。ZIP 至多 64 MiB，条目至多 20000。单次提示词上限 64000 字节，超限时缩小范围后新建任务。程序拒绝不安全路径、缺失位置、错误编码与空片段，不截断后假报完成。
 
 ```bash
-export R3_STATE=/data_disk/w00918904/sn0w1e/r3-state
-export R0_CAC_DIR=/absolute/path/to/auth-test/cac
-bash r3.sh init
-bash r3.sh import code-review-001 < reports/替换为本次目录名/review-001.json
-bash r3.sh start code-review-001 --step
-bash r3.sh report code-review-001 --format md
+R3_TASK=fix-001 bash r3.sh audit /absolute/path/to/changes.zip --step
+bash r3.sh status fix-001
+bash r3.sh resume fix-001
+bash r3.sh export fix-001
 ```
 
-按实际目录和唯一任务名替换。继续、人工审核、取消及额度设置见 [R3.md](R3.md)。复核结果另存，原静态报告始终是检查时的快照。请勿将自动语法观察直接当作确认缺陷的依据。
+真实执行只在 start、resume、retry 挂载登录目录。离线准备容器读取清单和指定片段，将 SKILL 版本、条款、片段、行号和文件哈希固化到私有状态目录。执行容器仅挂载该任务、运行依赖和账号，不挂载原始仓库或人工裁决。模型接收通用要求、指定条款、业务约定和带行 ID 的片段。T 为当前版本，B 为整改前版本，C 为关联资料。程序校验引用是否存在且非空，复原文件和行号。行号校验不能代替对语义的人工复查。状态目录与 .cac 可能含源代码，报告可能含业务信息，均按内网敏感资料保护。
+
+## 进度与恢复
+
+- `bash r3.sh list` 列任务。用 `bash r3.sh logs ID --follow` 查看事件、心跳、用量和错误码。使用 `bash r3.sh cancel ID` 只停止该任务的容器。
+- `--step` 只执行下一项。`--detach` 后台运行，结束后单独 export。模拟恢复也要带 `--simulate`。
+- ready 可 resume。partial 表示有项纠正一次后仍不合法，后续项继续。blocked 表示运行环境或调用异常。uncertain 表示上次运行丢失回执，不能自动重放。检查重复计费风险后可用 `bash r3.sh retry ID --finding SQL --accept-replay --step` 单独重试，最多两次。之后 resume 和 export。
+- 默认空闲 600 秒、单次 1200 秒、累计活动 7200 秒。已完成任务再次 resume 不额外调用模型。模型拒答、登录错误、超时不会触发静态分析，也不会自动用模拟结果替换。
+- 人工标注沿用 [审核命令](R3.md)。单独导出可使用 `bash r3.sh report ID --format md`。已有报告的材料复核保留独立入口 `bash accept-materials.sh --simulate`。
+
+## 打包
+
+联网 Linux amd64、Python 3.12 执行 `bash package-r3.sh /tmp/sn0w1e-r3-ai.zip`。也可指定 R3_WHEELS 使用本地 wheel。打包白名单排除历史静态检查器、登录目录、业务输入与报告。仓库保留的历史检查器仅供旧版本维护，相关开发测试依赖在 requirements-legacy-coding.txt。

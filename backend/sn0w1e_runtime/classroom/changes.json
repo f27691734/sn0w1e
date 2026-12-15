@@ -1,0 +1,24 @@
+{
+  "project": "cards-demo",
+  "redacted": true,
+  "changes": [
+    {
+      "id": "SQL",
+      "rule": "SC-WEB-01",
+      "title": "按名查询的参数绑定",
+      "requirement": "name 是用户填写的业务值，要求通过 MyBatis 值参数绑定传给驱动，不能作为查询文本的一部分。",
+      "before": {"path": "before/mapper.xml", "start": 1, "end": 5},
+      "after": {"path": "after/mapper.xml", "start": 1, "end": 5},
+      "context": [{"path": "after/DemoController.java", "start": 1, "end": 8}]
+    },
+    {
+      "id": "PRINT",
+      "rule": "SC-OPS-01",
+      "title": "打印标签的参数边界",
+      "requirement": "label 来自用户，产品只允许 blue 和 green。固定的虚构工具 demo-printer 应收到单个独立的业务参数，接口应拒绝其他取值。按 Java 进程 API 语义解释，区分参数边界和 shell 解释。",
+      "before": {"path": "before/DemoService.java", "start": 1, "end": 5},
+      "after": {"path": "after/DemoService.java", "start": 1, "end": 8},
+      "context": [{"path": "after/DemoController.java", "start": 10, "end": 13}]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+<mapper namespace="DemoMapper">
+  <select id="byName" parameterType="map" resultType="string">
+    SELECT name FROM demo_cards WHERE name = #{name}
+  </select>
+</mapper>

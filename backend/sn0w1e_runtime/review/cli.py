@@ -12,7 +12,10 @@ from pydantic import ValidationError
 import probe
 from protocol import Failure
 from workflow import ID, exclusive, sync_dir
-from .batch import Job, Runner, initialize
+from .batch import Runner, initialize
+from .changes import Skill, source_input
+from .source import SourceJob, initialize_source, open_job
+from .source_report import export, render as source_report
 from .contracts import Book, LIMIT, Batch, Assessment, fingerprint
 from .report import render
 
@@ -49,7 +52,7 @@ def main():
     parser.add_argument(
         "action",
         choices=(
-            "import",
+            "prepare", "policies", "import", "export",
             "catalog",
             "schema",
             "list",
@@ -65,6 +68,7 @@ def main():
         ),
     )
     parser.add_argument("task", nargs="?")
+    parser.add_argument("--input-mode", choices=("directory", "zip", "before", "after"))
     parser.add_argument("--simulate", action="store_true")
     parser.add_argument("--step", action="store_true")
     parser.add_argument("--follow", action="store_true")
@@ -77,6 +81,11 @@ def main():
     parser.add_argument("--format", choices=("json", "md", "html"), default="md")
     args = parser.parse_args()
     action = args.action
+    if action == "policies":
+        skill = Skill.load()
+        probe.emit(version=skill.version, sha256=skill.sha256, count=len(skill.rules),
+                   rules={key: row.splitlines()[0] for key, row in skill.rules.items()})
+        return
     if action == "catalog":
         book = Book.load()
         probe.emit(
@@ -98,22 +107,31 @@ def main():
         for folder in sorted(ROOT.iterdir()):
             if ID.fullmatch(folder.name) and folder.is_dir():
                 try:
-                    probe.emit(**Job(folder, folder.name).summary())
+                    probe.emit(**open_job(folder).summary())
                 except Exception:
                     probe.emit(task=folder.name, status="invalid_checkpoint")
         return
     if not args.task or not ID.fullmatch(args.task):
         raise Failure("invalid_task_id")
+    if action == "prepare":
+        data = source_input(args.input_mode, args.simulate)
+        probe.emit(**initialize_source(ROOT, args.task, data))
+        return
     if action == "import":
         probe.emit(**initialize(ROOT, args.task, sys.stdin.buffer.read(LIMIT + 1), args.simulate))
         return
-    job = Job(ROOT / args.task, args.task)
+    job = open_job(ROOT / args.task)
     if action == "status":
         probe.emit(**job.summary())
     elif action == "logs":
         logs(job, args.follow)
+    elif action == "export":
+        if not isinstance(job, SourceJob):
+            raise Failure("source_export_only")
+        export(job, DECISIONS)
     elif action == "report":
-        print(render(job, DECISIONS, args.format))
+        renderer = source_report if isinstance(job, SourceJob) else render
+        print(renderer(job, DECISIONS, args.format))
     elif action == "review":
         if not args.finding or not args.verdict or not args.reviewer:
             raise Failure("review_fields_required")
@@ -174,7 +192,7 @@ if __name__ == "__main__":
     except ValidationError as exc:
         # Never echo untrusted extra field names or values.
         fields = set(Batch.model_fields) | {
-            "id",
+            "changes", "rule", "before", "after", "context", "requirement", "id",
             "title",
             "cwe",
             "summary",

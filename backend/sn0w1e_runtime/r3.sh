@@ -20,12 +20,60 @@ case "$action" in
         fail 'Use private directories owned by container UID 10001, mode 700'
     done
     echo "R3 state ready $state"; exit 0 ;;
-  audit) [[ $# == 2 ]] || fail 'audit DIR|ZIP' ;;
-  demo) [[ $# == 2 && ( "$task" == before || "$task" == after ) ]] || fail 'demo before|after' ;;
+  audit|demo)
+    [[ -n "$task" ]] || fail 'audit DIR|ZIP or demo before|after'
+    input=$task
+    job=${R3_TASK:-check-$(date -u +%Y%m%d-%H%M%S)-$$}
+    [[ $job =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || fail 'Invalid R3_TASK'
+    shift 2
+    import_args=()
+    detached=no
+    sim=no
+    for flag in "$@"; do
+      case "$flag" in
+        --simulate) import_args+=(--simulate); sim=yes ;;
+        --step) ;;
+        --detach) detached=yes ;;
+        *) fail 'Use only --simulate --step --detach' ;;
+      esac
+    done
+    if [[ $sim == no ]]; then
+      [[ $cac == /* && -d $cac && ! -L $cac && $cac != *,* ]] || fail 'Set R0_CAC_DIR'
+    fi
+    if [[ $action == demo ]]; then
+      [[ $input == before || $input == after ]] || fail 'demo before|after'
+      source_mode=$input
+      src=''
+    else
+      [[ $input == /* ]] || input="$caller/$input"
+      [[ ! -L "$input" ]] || fail 'Use a regular archive or directory'
+      src=$(realpath -e -- "$input")
+      if [[ -f "$src" ]]; then
+        source_mode=zip
+      elif [[ -d "$src" && "$src" != / && "$src" != *[:,]* ]]; then
+        source_mode=directory
+      else
+        fail 'Use a source directory or ZIP'
+      fi
+    fi
+    echo "R3 task $job"
+    bash r3.sh prepare "$job" "$source_mode" "$src" "${import_args[@]}"
+    bash r3.sh start "$job" "$@"
+    if [[ $detached == no ]]; then bash r3.sh export "$job"; fi
+    exit 0 ;;
+  export)
+    [[ $# == 2 && $task =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || fail 'export ID'
+    ;;
+  prepare)
+    [[ $task =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ && ( $# == 4 || $# == 5 && ${5:-} == --simulate ) ]] || fail 'Invalid prepare arguments'
+    source_mode=$3
+    src=$4
+    shift 4
+    set -- prepare "$task" --input-mode "$source_mode" "$@" ;;
   policies|test|catalog|schema|list) [[ $# == 1 ]] || fail 'Unexpected arguments' ;;
   import|start|resume|retry|logs|status|report|review|cancel|stats|clean|archive)
     [[ "$task" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || fail 'Invalid task ID' ;;
-  *) echo 'audit DIR|ZIP | demo before|after | policies | init | test | catalog | schema | import ID [--simulate] < file.json | start/resume ID [--step] [--detach] [--simulate] | list | status/logs/stats/cancel/clean/archive ID | retry ID --finding F01 --accept-replay | report ID --format html|md|json | review ID --finding F01 --verdict needs_info --reviewer ALIAS < note.txt'; exit 2 ;;
+  *) echo 'audit DIR|ZIP [--simulate] | demo before|after [--simulate] | export ID | policies | init | test | catalog | schema | import ID [--simulate] < file.json | start/resume ID [--step] [--detach] [--simulate] | list | status/logs/stats/cancel/clean/archive ID | retry ID --finding F01 --accept-replay | report ID --format html|md|json | review ID --finding F01 --verdict needs_info --reviewer ALIAS < note.txt'; exit 2 ;;
 esac
 key=$(realpath -m -- "$state" | sha256sum | cut -c1-20)
 name="sn0w1e-r3-$key"
@@ -40,30 +88,22 @@ id=$(docker image inspect -f '{{.Id}}' "$image")
 opts=(--rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges
       --log-driver none --memory "${R2_MEMORY:-2g}" --pids-limit 128 --cpus "${R2_CPUS:-1}"
       --tmpfs /tmp:rw,nosuid,nodev,size=512m -w /app)
-files=(probe.py process.py protocol.py workflow.py governance.py review vendor)
+files=(probe.py process.py protocol.py workflow.py governance.py source_io.py review vendor)
 case "$action" in
-  test) files+=(managed.py test_probe.py test_workflow.py test_r2.py test_r3.py coding test_coding.py save-audit.py) ;;
-  audit|demo|policies)
-    # Isolated parser. No credentials, writable project mount or model access.
-    files+=(coding)
-    opts+=(--read-only)
-    mode=$action
-    if [[ $action == demo ]]; then
-      mode=$task
-    elif [[ $action == audit ]]; then
-      [[ "$task" == /* ]] || task="$caller/$task"
-      [[ ! -L "$task" ]] || fail 'Use a regular archive or directory'
-      src=$(realpath -e -- "$task")
-      if [[ -f "$src" ]]; then
-        mode=zip
-        opts+=(-i)
-      elif [[ -d "$src" && "$src" != / && "$src" != *[:,]* ]]; then
-        mode=directory
-        opts+=(--mount "type=bind,source=$src,target=/input,readonly")
-      else
-        fail 'Use a source directory or ZIP'
-      fi
-    fi ;;
+  test) files+=(managed.py test_probe.py test_workflow.py test_r2.py test_r3.py test_source.py classroom skills) ;;
+  policies) files+=(skills) ;;
+  prepare)
+    [[ -d "$state/jobs" && ! -L "$state/jobs" ]] || fail 'Run bash r3.sh init'
+    files+=(skills)
+    opts+=(--read-only -v "$state/jobs:/state")
+    case $source_mode in
+      before|after) files+=(classroom) ;;
+      zip) [[ -f "$src" && ! -L "$src" ]] || fail 'Invalid ZIP'; opts+=(-i) ;;
+      directory)
+        [[ "$src" == /* && "$src" != / && "$src" != *[:,]* && ! -L "$src" && -d "$src" ]] || fail 'Invalid directory'
+        opts+=(--mount "type=bind,source=$src,target=/input,readonly") ;;
+      *) fail 'Invalid input mode' ;;
+    esac ;;
   catalog|schema) ;;
   *)
     for dir in "$state/jobs" "$state/decisions"; do
@@ -77,7 +117,7 @@ case "$action" in
     esac ;;
 esac
 case "$action" in
-  report) opts+=(-v "$state/decisions:/decisions:ro") ;;
+  report|export) opts+=(-v "$state/decisions:/decisions:ro") ;;
   review) opts+=(-i -v "$state/decisions:/decisions") ;;
   import) opts+=(-i) ;;
 esac
@@ -115,20 +155,19 @@ for f in "${files[@]}"; do
   opts+=(-v "$PWD/$f:/app/$f:ro")
 done
 opts+=(--network "$network" -e PYTHONPATH=/app/vendor)
-if [[ $action == policies || $action == audit || $action == demo ]]; then
-  run=(docker run "${opts[@]}" --entrypoint /usr/bin/timeout "$id" -k 5s 300s python3 -B -m coding.cli "$mode")
-  if [[ $mode == policies ]]; then
-    exec "${run[@]}"
-  elif [[ $mode == zip ]]; then
-    "${run[@]}" < "$src" | python3 -I -B save-audit.py
-  else
-    "${run[@]}" | python3 -I -B save-audit.py
-  fi
+if [[ $action == export ]]; then
+  docker run "${opts[@]}" "$id" python3 -B -u -m review.cli export "$task" |
+    python3 -I -B save-audit.py "$task"
   exit 0
+fi
+if [[ $action == prepare ]]; then
+  run=(docker run "${opts[@]}" --entrypoint /usr/bin/timeout "$id" -k 5s 300s python3 -B -m review.cli "${args[@]}")
+  if [[ $source_mode == zip ]]; then exec "${run[@]}" < "$src"; fi
+  exec "${run[@]}"
 fi
 if [[ $action == test ]]; then
   echo 'SIMULATION ONLY'
-  exec docker run "${opts[@]}" "$id" python3 -B -m unittest -v test_probe test_workflow test_r2 test_r3 test_coding
+  exec docker run "${opts[@]}" "$id" python3 -B -m unittest -v test_probe test_workflow test_r2 test_r3 test_source
 fi
 if [[ $action == start || $action == resume || $action == retry ]]; then
   for n in {1..6}; do

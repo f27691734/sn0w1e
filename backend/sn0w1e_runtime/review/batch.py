@@ -108,6 +108,12 @@ def initialize(root, task, raw, simulation=False, book=None):
     bundle = Bundle(
         batch=Batch.model_validate(data), knowledge=book or Book.load(), simulation=simulation
     )
+    return create_job(root, task, bundle, Job)
+
+
+def create_job(root, task, bundle, job_type):
+    if not TASK_ID.fullmatch(task):
+        raise Failure("invalid_task_id")
     with exclusive(root):
         dest = root / task
         if dest.is_symlink() or dest.exists() or (root / ".archive" / task).exists():
@@ -116,12 +122,12 @@ def initialize(root, task, raw, simulation=False, book=None):
             temp = Path(tmp)
             folder = temp / "job"
             folder.mkdir(mode=0o700)
-            store(folder / "bundle.json", bundle)
-            state = Progress(
+            store(folder / job_type.filename, bundle)
+            state = job_type.progress_type(
                 task=task,
                 key=bundle.key,
                 updated=now(),
-                items=[Item(id=f.id) for f in bundle.batch.findings],
+                items=[job_type.item_type(id=f.id) for f in bundle.batch.findings],
             )
             store(folder / "progress.json", state)
             folder.rename(dest)
@@ -129,7 +135,7 @@ def initialize(root, task, raw, simulation=False, book=None):
     return dict(
         task=task,
         status="ready",
-        simulation=simulation,
+        simulation=bundle.simulation,
         total=len(state.items),
         knowledge=bundle.knowledge.version,
         bundle=bundle.key,
@@ -152,16 +158,25 @@ class Runner(Monitor):
 
 
 class Job:
+    filename = "bundle.json"
+    bundle_type = Bundle
+    progress_type = Progress
+    item_type = Item
+    prompt = staticmethod(prompt)
+    correction = staticmethod(correction)
+    parse = staticmethod(parse)
+    simulate = staticmethod(simulate)
+
     def __init__(self, folder, task):
         if not TASK_ID.fullmatch(task) or folder.is_symlink() or not folder.is_dir():
             raise Failure("invalid_task")
         self.folder = folder
         self.task = task
-        self.bundle = restore(folder / "bundle.json", Bundle)
+        self.bundle = restore(folder / self.filename, self.bundle_type)
         self.reload()
 
     def reload(self):
-        self.progress = restore(self.folder / "progress.json", Progress)
+        self.progress = restore(self.folder / "progress.json", self.progress_type)
         self.progress.check(self.task, self.bundle)
 
     def save(self):
@@ -269,7 +284,7 @@ class Job:
                     if not f.evidence:
                         item.status = "no_evidence"
                     elif simulation:
-                        item.assessment = simulate(f)
+                        item.assessment = self.simulate(f)
                         item.status = "assessed"
                     else:
                         if not prepared:
@@ -295,7 +310,8 @@ class Job:
         while True:
             correcting = item.status == "correcting"
             sid = item.calls[-1].session if correcting else None
-            text = correction(item.issue, f) if correcting else prompt(self.bundle.knowledge, f)
+            text = (self.correction(item.issue, f) if correcting
+                    else self.prompt(self.bundle.knowledge, f))
             runner.before_stage(f"item_{index}")
             item.status = "running"
             self.save()
@@ -317,7 +333,7 @@ class Job:
                     raise Failure("process_incomplete")
                 item.calls.append(record)
                 try:
-                    item.assessment = parse(response["answer"], f)
+                    item.assessment = self.parse(response["answer"], f)
                 except Failure as exc:
                     item.issue = str(exc)
                     item.status = "invalid" if correcting else "correcting"

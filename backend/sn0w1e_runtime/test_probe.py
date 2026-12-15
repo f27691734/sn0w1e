@@ -58,7 +58,8 @@ class Runtime(unittest.TestCase):
             {},
             ".",
             self.stats,
-            lambda: time.monotonic() - start > cancel_after,
+            lambda: (self.stream.counts["system"] > 0 if cancel_after is None
+                     else time.monotonic() - start > cancel_after),
             self.stream,
             timeout=timeout,
             idle=idle,
@@ -87,8 +88,10 @@ class Runtime(unittest.TestCase):
     def test_cancel_uncooperative(self):
         with self.assertRaisesRegex(Failure, "cancelled"):
             self.child(
-                "import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(9)",
-                cancel_after=0.3,
+                # Synchronize on handler registration, even on a cold container.
+                "import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+                """print('{"type":"system"}',flush=True);time.sleep(9)""",
+                cancel_after=None,
             )
         self.assertEqual(self.stats["exit_code"], -9)
 
