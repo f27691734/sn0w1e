@@ -13,6 +13,7 @@ cd /data_disk/w00918904/sn0w1e
 curl -fSL http://10.169.61.148:9999/sn0w1e-web-review.zip -o sn0w1e-web-review.zip
 python3 -m zipfile -e sn0w1e-web-review.zip .
 cd sn0w1e-web-review
+chmod -R a+rX backend frontend
 cp -n .env.example .env
 chmod 600 .env
 ```
