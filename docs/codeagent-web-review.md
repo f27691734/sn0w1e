@@ -4,7 +4,7 @@
 
 ## 内网部署
 
-使用已有的 x86_64 Docker 镜像和 CodeAgent 登录目录。离线 ZIP 内有前端构建产物、应用源码和数据库迁移，无镜像层及凭据。默认复用 `offline-42b1d76f3038` 的 backend、frontend、postgres 和 redis 镜像。如果本机标签不同，在 `.env` 填 `REVIEW_BACKEND_IMAGE`、`REVIEW_FRONTEND_IMAGE`、`REVIEW_POSTGRES_IMAGE` 和 `REVIEW_REDIS_IMAGE`。后端运行时需要 Python 3.12 及原平台依赖，兼容性以上述标签为基准。
+使用已有的 x86_64 Docker 镜像和 CodeAgent 登录目录。离线 ZIP 内含 Linux x86_64 独立版 Docker Compose v2.24.7、前端构建产物、应用源码和数据库迁移。镜像和登录目录沿用内网服务器上已有的资源。默认复用 `offline-42b1d76f3038` 的 backend、frontend、postgres 和 redis 镜像。如果本机标签不同，在 `.env` 填 `REVIEW_BACKEND_IMAGE`、`REVIEW_FRONTEND_IMAGE`、`REVIEW_POSTGRES_IMAGE` 和 `REVIEW_REDIS_IMAGE`。后端运行时需要 Python 3.12 及原平台依赖，兼容性以上述标签为基准。
 
 先把包放到内网中转目录，再在数据盘单独部署。
 
@@ -13,20 +13,16 @@ cd /data_disk/w00918904/sn0w1e
 curl -fSL http://10.169.61.148:9999/sn0w1e-web-review.zip -o sn0w1e-web-review.zip
 python3 -m zipfile -e sn0w1e-web-review.zip .
 cd sn0w1e-web-review
-chmod -R a+rX backend frontend
-cp -n .env.example .env
-chmod 600 .env
+bash setup.sh /absolute/path/to/.cac
 ```
 
-在 `.env` 设置 `POSTGRES_PASSWORD`、`AUDIT_CODEAGENT_KEY`、`AUDIT_CODEAGENT_IMAGE` 和 `R0_CAC_DIR`。桥接密钥使用独立随机值，至少 32 字符，可以用 `openssl rand -hex 32` 生成。登录目录使用此前内网已验收的实际路径，UID 10001、权限 700。使用专用登录目录，避免和独立 R3 命令行同时写入。同一 Compose 项目运行一个审阅 worker。使用 `AUDIT_ACCESS_POLICY` 配置操作员和审核员权限，空值使用旧平台的本地共享模式。局域网访问前配置访问权限。两套应用同机运行时可在 `.env` 给新版指定不同的 `AUDIT_PORT`，例如 8090。离线包将数据写到解压目录下的 data，原有部署无需清理。首次启动前以 root 创建应用存储目录。
+`setup.sh` 在首次部署时生成数据库密码、桥接密钥和网页管理员令牌，并设置登录目录与 CodeAgent 镜像。可以通过第二个参数指定本机的 CodeAgent 镜像标签。已有 `.env` 会保留。网页管理员令牌放在 `.review-admin-token`。登录目录使用此前内网已验收的实际路径，UID 10001、权限 700。使用专用登录目录，避免和独立 R3 命令行同时写入。同一 Compose 项目运行一个审阅 worker。使用 `AUDIT_ACCESS_POLICY` 配置操作员和审核员权限，空值使用旧平台的本地共享模式。局域网访问前配置访问权限。两套应用同机运行时可在 `.env` 给新版指定不同的 `AUDIT_PORT`，例如 8090。离线包将数据写到解压目录下的 data，原有部署无需清理。请以 root 执行初始化，由脚本创建应用存储目录并检查本地镜像。
 
 ```bash
-install -d -m 700 -o 10001 -g 10001 data/uploads data/reports
-mkdir -p data/postgres data/redis
-docker compose --profile live-review config --quiet
-docker compose --profile live-review up -d --no-build --pull never
-docker compose --profile live-review ps
-docker compose logs --tail 80 review-worker codeagent
+./docker-compose --profile live-review config --quiet
+./docker-compose --profile live-review up -d --no-build --pull never --wait
+./docker-compose --profile live-review ps
+./docker-compose --profile live-review logs --tail 80 review-worker codeagent
 ```
 
 不使用 `--profile live-review` 也可以启动页面并验证模拟流程，模拟结果不能用于人工裁决。Compose 只在启用真实运行配置时接入登录目录。桥接服务无对外发布端口，使用私有网络和独立密钥。它不能访问 PostgreSQL、业务上传卷或审核记录。CodeAgent 用户配置可能包含 hooks 和历史留存，使用前核实专用账号的配置。源码 ZIP 只做流式读取，作业不执行代码，也不生成利用验证资料。

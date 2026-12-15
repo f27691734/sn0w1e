@@ -1,6 +1,7 @@
 """Bundle the web app for an existing offline runtime, without images or credentials."""
 
 import argparse
+import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -14,13 +15,27 @@ BACKEND_SERVICES = ("backend", "scanner-worker", "review-worker")
 EXCLUDED = shutil.ignore_patterns("__pycache__", "*.pyc", ".ruff_cache", ".pytest_cache")
 
 
-def bundle(dest):
+COMPOSE_SHA256 = "19c9deb6f4d3915f5c93441b8d2da751a09af82df62d55eab097c2cbfebd519f"
+
+
+def bundle(dest, compose, license_file):
+    with compose.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != COMPOSE_SHA256:
+            raise SystemExit("Expected Docker Compose v2.24.7 for Linux x86_64")
     dist = ROOT / "frontend/dist"
     if not (dist / "index.html").is_file():
         raise SystemExit("Build the frontend first with npm --prefix frontend run build")
     with tempfile.TemporaryDirectory() as tmp:
         staging = Path(tmp) / "sn0w1e-web-review"
         staging.mkdir()
+        shutil.copyfile(compose, staging / "docker-compose")
+        shutil.copyfile(license_file, staging / "docker-compose.LICENSE")
+        shutil.copyfile(ROOT / "scripts/setup-code-review.sh", staging / "setup.sh")
+        (staging / "docker-compose.version.txt").write_text(
+            "Docker Compose v2.24.7 for Linux x86_64\n"
+            "https://github.com/docker/compose/releases/tag/v2.24.7\n"
+            f"SHA-256 {COMPOSE_SHA256}\n"
+        )
         config = yaml.safe_load((ROOT / "compose.yaml").read_text())
         services = config["services"]
         services.pop("agent-worker")
@@ -65,6 +80,7 @@ def bundle(dest):
         shutil.copyfile(ROOT / ".env.example", staging / ".env.example")
         for path in staging.rglob("*"):
             path.chmod(0o755 if path.is_dir() else 0o644)
+        (staging / "docker-compose").chmod(0o755)
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
         (staging / "revision.txt").write_text(revision)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -74,7 +90,9 @@ def bundle(dest):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("zip", type=Path)
+    parser.add_argument("--compose", type=Path, required=True)
+    parser.add_argument("--compose-license", type=Path, required=True)
     args = parser.parse_args()
     if args.zip.suffix != ".zip":
         parser.error("Use a .zip path")
-    bundle(args.zip.resolve())
+    bundle(args.zip.resolve(), args.compose, args.compose_license)
