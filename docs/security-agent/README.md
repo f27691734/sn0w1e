@@ -1,4 +1,6 @@
-# Security Agent（独立重写）
+# Security Agent · 历史三阶段实现
+
+> 此目录用于维护旧操作与核对历史验收。新建 Web 项目使用 [CodeAgent 审阅](../architecture.md)，对应 [离线手册](../codeagent-web-review.md)。
 
 [任务工作台、权限、人工审核和安装](operations-console.md)
 
@@ -6,7 +8,7 @@
 
 [运行诊断、检查点恢复、离线升级及可选流式配置](runtime-recovery.md)
 
-唯一 AI 核心为 `backend/app/security_agent`，不依赖 V1/V2 的工作流、State、Prompt 或候选调查逻辑。正式基线是 [Full Rewrite Specification V1.0](full-rewrite-specification.md)。
+该三阶段版本的 AI 核心为 `backend/app/security_agent`，不依赖 V1/V2 的工作流、State、Prompt 或候选调查逻辑。正式基线是 [Full Rewrite Specification V1.0](full-rewrite-specification.md)。
 
 本批完成前三阶段的工程实现：
 

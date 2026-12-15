@@ -1,6 +1,8 @@
 # CodeAgent Web 项目审阅
 
-在「新建代码审阅」上传 ZIP，确认允许企业模型读取本次审阅所需源码，然后点击「启动 AI 分析」。自动规划会生成项目画像、信任边界、模块计划与工作项，后台依次执行判读、独立复核和报告生成。项目名称默认取 ZIP 文件名，架构说明选填。已有事项可从「指定片段复核」入口单独复核。
+适用基线为 `project-review-22c541288b80`。旧版命令行实验包及三阶段应用包的启动命令不同。
+
+在「新建代码审阅」选择「自动规划」，上传 ZIP，确认允许企业模型读取本次审阅所需源码，然后点击「启动 AI 分析」。自动规划会生成项目画像、信任边界、模块计划与工作项，后台依次执行判读、独立复核和报告生成。项目名称默认取 ZIP 文件名，架构说明选填。已有事项可从「指定片段复核」入口单独复核。
 
 ## 内网安装与启动
 
@@ -16,18 +18,30 @@
 | Redis | `ai-security-audit-redis:offline-42b1d76f3038` | `REVIEW_REDIS_IMAGE` |
 | CodeAgent | `sn0w1e/agent-base:py312-ca1.2615.02.05-r1` | `AUDIT_CODEAGENT_IMAGE` |
 
-登录目录沿用内网验证过的实际路径，要求实体目录、UID 10001、权限 700。同一个登录目录由一个审阅服务使用，避免并行修改 CLI 状态。将 Release 的 ZIP 放到中转服务器，再从目标主机下载。下面的命令用于新装。如果同机已有服务占用 8089，启动前在 `.env` 修改端口。
+登录目录沿用内网验证过的实际路径，要求实体目录、UID 10001、权限 700。同一个登录目录由一个审阅服务使用，避免并行修改 CLI 状态。将 Release 的 ZIP 放到中转服务器，再从目标主机下载。下面的命令用于新装。新装示例使用 8089。若已占用，在提示时输入可用端口。使用已有安装时请直接看升级章节，不要在同一主机上重复启动同名项目。
 
 ```bash
-install -d /data_disk/w00918904/sn0w1e/project-review
-cd /data_disk/w00918904/sn0w1e/project-review
-curl -fSL http://10.169.61.148:9999/sn0w1e-web-review.zip -o sn0w1e-web-review.zip
+(
+set -eu
+read -r -p '中转服务器地址（含协议与端口）: ' REVIEW_MIRROR
+read -r -p '新装目录的绝对路径: ' REVIEW_HOME
+read -r -p '已有 .cac 绝对路径: ' REVIEW_LOGIN
+[[ "$REVIEW_HOME" = /* && ! -e "$REVIEW_HOME" && ! -L "$REVIEW_HOME" ]] || { echo "请指定未使用的新装目录"; exit 1; }
+install -d -m 700 "$REVIEW_HOME"
+cd "$REVIEW_HOME"
+curl -fSL "${REVIEW_MIRROR%/}/sn0w1e-web-review.zip" -o sn0w1e-web-review.zip
 python3 -m zipfile -e sn0w1e-web-review.zip .
 cd sn0w1e-web-review
-bash setup.sh /path/to/existing/.cac
+cat revision.txt
+bash setup.sh "$REVIEW_LOGIN"
+read -r -p '服务端口（默认 8089）: ' REVIEW_PORT
+REVIEW_PORT=${REVIEW_PORT:-8089}
+[[ "$REVIEW_PORT" =~ ^[1-9][0-9]{0,4}$ && "$REVIEW_PORT" -le 65535 ]] || exit 1
+sed -i "s/^AUDIT_PORT=.*/AUDIT_PORT=$REVIEW_PORT/" .env
 ./docker-compose --profile live-review up -d --no-build --pull never --wait
 ./docker-compose --profile live-review ps
-curl -fsS http://127.0.0.1:8089/api/v1/health
+curl -fsS "http://127.0.0.1:$REVIEW_PORT/api/v1/health"
+)
 ```
 
 首次初始化生成网页管理员令牌，文件为 `.review-admin-token`，默认映射 `0.0.0.0:8089`。数据库、上传和报告在部署目录的 `data/` 下。CodeAgent 与前端、API 分容器运行，桥接端口只在内部网络使用。兼容实际 CLI 的默认可写容器模式，保留独立的内存、进程、日志和临时目录限制。启动后用既有的小 ZIP 做一次真实验收，避免把模拟结果用于人工裁决。

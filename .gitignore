@@ -25,3 +25,15 @@ verification-operator-token.txt
 /backend/sn0w1e_runtime/reports/
 /backend/sn0w1e_runtime/vendor/
 /backend/r3-state/
+
+# Local CodeAgent authentication and Web review deployment artifacts
+.review-admin-token
+.review-admin-token.*
+.cac/
+sn0w1e-cac/
+/sn0w1e-web-review/
+/sn0w1e-web-review*.zip
+/code-review-*.json
+/backend/sn0w1e_runtime/r[0-3]-state/
+/backend/sn0w1e_runtime/r3-*-state/
+.ruff_cache/

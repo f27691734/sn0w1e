@@ -1,31 +1,40 @@
-# AI Security Audit Platform
+# sn0w1e · AI Security Audit Platform
 
-企业内部代码安全审计平台。当前唯一 AI 引擎是 `backend/app/security_agent`，已完成 Core、Artifact Engine、Phase 1 信息收集、Phase 2 威胁面分析与 Phase 3 全量基础审计和主动漏洞调查。真实内部模型语义质量尚待内网验收。
+在企业内网用 CodeAgent 复核已获授权的源码。上传 ZIP 并确认模型使用范围后，平台自动安排审阅，展示中文报告、证据和覆盖缺口。审核员可以确认、标记误报、要求补证或重新打开结论。
 
-旧 V1/V2 Agent、候选驱动工作流、旧前端面板及动态验证运行代码已清理。历史版本可从 Git 提交记录恢复，不在当前运行目录保留副本。历史数据库表与迁移保留，不自动删除已有发现、人工审核或报告。
+**当前处于内网测试。** 2026-12-15 的试跑已进入独立复核，最终报告、人工裁决和大仓库吞吐仍待实机验收。[查看试跑快照与交接清单](docs/project-status.md)。
 
-- [当前架构](docs/architecture.md)
-- [开发顺序与边界](docs/implementation-plan.md)
-- [Security Agent 实现与模型配置](docs/security-agent/README.md)
-- [Phase 1 详细流程](docs/security-agent/phase-1.md)
-- [Phase 2 详细流程](docs/security-agent/phase-2.md)
-- [Phase 2 验收报告](docs/security-agent/phase-2-acceptance.md)
-- [Phase 3 详细流程](docs/security-agent/phase-3.md)
-- [Phase 3 验收报告](docs/security-agent/phase-3-acceptance.md)
-- [本次清理范围及验收](docs/security-agent/retired-cleanup.md)
-- [本地安装与启动](docs/clean-deployment.md)
-- [离线打包](docs/offline-deployment.md)
-- [应用与运行镜像更新](docs/application-updates.md)
+## 从哪里开始
 
-前端新建任务直接上传到 AI 分析接口，不以静态扫描为前置。依次执行 Phase 1 → Phase 2 → Phase 3，产出中文候选和阶段产物后停止，供人工复核；模拟模式与真实模型模式分开。可选辅助 Semgrep 不作为启动前提。原有静态分析、Context Engine、Finding/人工审核和通用四格式报告保留为独立底层能力，规则扫描 API 仍可使用。
+| 要做的事 | 入口 |
+| --- | --- |
+| 找到正确版本、判断当前进度 | [交接记录](docs/project-status.md) |
+| 安装、保留数据升级或检查服务 | [内网部署手册](docs/codeagent-web-review.md) |
+| 看调用链、数据表和阶段输入输出 | [CodeAgent Web 架构](docs/architecture.md) |
+| 了解版本沿革和调研证据 | [决策记录与研究进展](docs/runtime-roadmap.md) |
+| 接手下一轮开发 | [问题清单、优先级与验收条件](docs/implementation-plan.md) |
+| 查看当前编码约定和阶段提示词 | [SKILL.md](backend/sn0w1e_runtime/skills/secure-code-review/SKILL.md) · [prompts](backend/app/code_review/prompts/) |
 
-运行需要 Docker Engine 与 Compose v2。联网开发还需 Git；不使用 Docker 时，后端需要 Python 3.12 与 Git，前端需要 Node.js 24，数据服务需要 PostgreSQL 17 和 Redis 7。Python/npm 依赖分别在 backend/pyproject.toml、frontend/package-lock.json 中。
+## 当前测试版本
+
+- 源码基线为 `22c541288b80`，对应 [project-review-22c541288b80](https://github.com/f27691734/sn0w1e/releases/tag/project-review-22c541288b80)。核对离线包根目录的 `revision.txt`。同名 ZIP 可能对应其他版本。
+- 在新建页面选择**自动规划**。需要单独复核已有要求时才选指定片段模式。真实模式需要授权和可用的 CodeAgent 登录状态。模拟模式仅验证流程。
+- 任务使用 `/api/v1/code-review`、PostgreSQL、`review-worker` 和独立的 `codeagent` 容器。没有前置静态扫描或静态回退，不执行上传项目，不做动态验证、PoC 或自动利用。
+- 报告包括在线审阅、规范合规统计和 JSON。完成状态描述处理进度。覆盖缺口、待核实结论和人工裁决分别记录。
+
+## 离线运行
+
+准备 Linux amd64、Docker Engine、Python 3、Bash、手册列出的本地镜像及已登录的专用目录。应用 ZIP 附带独立 `docker-compose`、已构建的前端、后端和迁移。镜像和凭据由内网提供。首次安装按[部署手册](docs/codeagent-web-review.md)执行。
+
+已部署时，可在含有 `compose.yaml` 和 `docker-compose` 的目录只读检查服务。默认端口为 8089。
 
 ```bash
-cp .env.example .env
-# 修改 POSTGRES_PASSWORD；按需填写 OpenAI 兼容模型配置。
-docker compose config --quiet
-docker compose up --build -d --wait
+cat revision.txt
+./docker-compose --profile live-review ps
+curl -fsS http://127.0.0.1:8089/api/v1/health
+./docker-compose --profile live-review logs --no-color --tail=30 review-worker codeagent
 ```
 
-默认访问 `http://服务器IP:8089`，监听地址可在 `.env` 设置 AUDIT_BIND_ADDRESS。当前没有登录模块；不提供虚构测试账号。本批代码清理未进行生产部署。
+## 历史资料
+
+[三阶段 Security Agent](docs/security-agent/README.md)、[旧平台部署](docs/clean-deployment.md)、[旧应用更新](docs/application-updates.md) 和 [R0～R3 命令行实验](backend/sn0w1e_runtime/README.md) 保留供历史维护。请按任务入口和版本选择文档。历史阶段验收、报告格式和接口开关不代表本次 Web 测试的结果。
