@@ -25,27 +25,41 @@ class ReviewError(Exception):
     pass
 
 
-def safe_path(name):
-    return (bool(name) and len(name) <= 400 and "\\" not in name and ":" not in name
-            and all(part not in ("", ".", "..") for part in name.split("/"))
-            and not any(unicodedata.category(c).startswith("C") for c in name))
+def canonical_path(name, *, directory=False):
+    # ZIP readers normalize differently on Windows and POSIX. Normalize the
+    # original name ourselves and keep ZipInfo untouched for archive.open().
+    name = name.replace('\\', "/")
+    if (name.startswith("/") or ":" in name
+            or any(unicodedata.category(c) in {"Cc", "Cs"} for c in name)):
+        raise ReviewError("zip_path_invalid")
+    if not directory and name.endswith("/"):
+        raise ReviewError("zip_path_invalid")
+    parts = name.split("/")
+    if ".." in parts:
+        raise ReviewError("zip_path_invalid")
+    path = "/".join(part for part in parts if part not in ("", "."))
+    if len(path) > 512 or (not path and not directory):
+        raise ReviewError("zip_path_invalid")
+    return path
 
 
 def inspect(archive):
     entries = {}
     seen = set()
     total = 0
-    for item in archive.infolist():
-        if len(seen) >= MAX_ENTRIES:
+    for index, item in enumerate(archive.infolist()):
+        if index >= MAX_ENTRIES:
             raise ReviewError("zip_entry_limit")
-        name = item.filename.removesuffix("/")
-        if item.orig_filename != item.filename or not safe_path(name) or name in seen:
-            raise ReviewError("zip_path_invalid")
-        seen.add(name)
-        if (stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFDIR, stat.S_IFREG)
+        directory = item.orig_filename.endswith(("/", '\\'))
+        expected_type = stat.S_IFDIR if directory else stat.S_IFREG
+        if (stat.S_IFMT(item.external_attr >> 16) not in (0, expected_type)
                 or item.flag_bits & 1 or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
             raise ReviewError("zip_member_invalid")
-        if not item.is_dir():
+        name = canonical_path(item.orig_filename, directory=directory)
+        if name in seen:
+            raise ReviewError("zip_path_invalid")
+        seen.add(name)
+        if not directory:
             entries[name] = item
             total += item.file_size
             if total > MAX_ARCHIVE_CONTENT:
@@ -78,13 +92,17 @@ def spans(archive: ZipFile, entries, control: Control):
     files = {}
     budget = MAX_EVIDENCE_BYTES
     for idx, span in enumerate(control.scope, 1):
-        path = PurePosixPath(span.path)
-        if (not safe_path(span.path) or path.suffix.lower() not in EXT
+        try:
+            name = canonical_path(span.path)
+        except ReviewError:
+            raise ReviewError("scope_path_invalid") from None
+        path = PurePosixPath(name)
+        if (path.suffix.lower() not in EXT
                 or BLOCKED.intersection(part.lower() for part in path.parts)
                 or path.name.startswith(".")):
             raise ReviewError("scope_path_invalid")
-        if span.path not in files:
-            item = entries.get(span.path)
+        if name not in files:
+            item = entries.get(name)
             if item is None or item.file_size > MAX_FILE:
                 raise ReviewError("scope_file_inaccessible")
             try:
@@ -97,8 +115,8 @@ def spans(archive: ZipFile, entries, control: Control):
                     lines.pop()
             except (UnicodeError, BadZipFile, OSError) as exc:
                 raise ReviewError("scope_file_invalid") from exc
-            files[span.path] = lines, hashlib.sha256(data).hexdigest()
-        lines, digest = files[span.path]
+            files[name] = lines, hashlib.sha256(data).hexdigest()
+        lines, digest = files[name]
         if span.end > len(lines):
             raise ReviewError("scope_line_invalid")
         for line in range(span.start, span.end + 1):
@@ -108,7 +126,7 @@ def spans(archive: ZipFile, entries, control: Control):
             budget -= len(value.encode()) + 120
             if budget < 0:
                 raise ReviewError("scope_budget_exceeded")
-            refs[f"E{idx}_{line}"] = {"path": span.path, "line": line, "sha256": digest, "text": value}
+            refs[f"E{idx}_{line}"] = {"path": name, "line": line, "sha256": digest, "text": value}
     if not refs:
         raise ReviewError("scope_empty")
     return refs

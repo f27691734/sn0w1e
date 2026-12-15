@@ -2,14 +2,14 @@ import hashlib
 import io
 import json
 import time
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.code_review.archive import ReviewError
+from app.code_review.archive import ReviewError, inspect
 from app.code_review.gateway import CodeAgent, parse
 from app.code_review.models import Decision, ReviewJob
 from app.code_review.workflow import claim_unit, run_once
@@ -224,3 +224,75 @@ def test_no_model_auth_or_static_fallback(environment, monkeypatch):
     monkeypatch.delenv("AUDIT_CODEAGENT_KEY")
     response = client.post(PATH + "/uploads", data={"project": "x"}, files={"archive": ("a.zip", archive())})
     assert response.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("entry", "scope_path", "expected"),
+    [
+        ("./sample.py", "sample.py", "sample.py"),
+        (r"src\sample.py", r"src\sample.py", "src/sample.py"),
+        ("src//./sample.py", "src/sample.py", "src/sample.py"),
+        ("a" * 240 + "/" + "b" * 240 + "/示例.py",
+         "a" * 240 + "/" + "b" * 240 + "/示例.py",
+         "a" * 240 + "/" + "b" * 240 + "/示例.py"),
+        ("实验\u200d代码.py", "实验\u200d代码.py", "实验\u200d代码.py"),
+    ],
+)
+def test_zip_paths_survive_upload_and_evidence(environment, entry, scope_path, expected):
+    client, factory, storage = environment
+    data = io.BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("./", "")
+        archive.writestr(entry, "# review\nlog.info(label)\n")
+    path = upload(client, zip_data=data.getvalue())
+    model = Model("agree")
+    drain(factory, storage, model)
+    assert client.get(path).json()["data"]["status"] == "awaiting_scope"
+    spec = {**SPEC, "controls": [{**SPEC["controls"][0], "scope": [
+        {"path": scope_path, "start": 1, "end": 2}]}]}
+    assert client.post(path + "/scope", json=spec).status_code == 202
+    drain(factory, storage, model)
+    result = client.get(path).json()["data"]
+    assert result["status"] == "completed"
+    assert result["controls"][0]["evidence"]["E1_2"]["path"] == expected
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("./sample.py", "sample.py"),
+        ("src//sample.py", r"src\sample.py"),
+        ("/root.py",),
+        (r"\server\share\sample.py",),
+        (r"C:\sample.py",),
+        (r"src\..\sample.py",),
+        ("./../sample.py",),
+        ("src\n/sample.py",),
+        ("a" * 513 + ".py",),
+    ],
+)
+def test_zip_normalization_rejects_unsafe_paths(names):
+    data = io.BytesIO()
+    with ZipFile(data, "w") as archive:
+        for name in names:
+            archive.writestr(name, "")
+    with ZipFile(data) as archive, pytest.raises(ReviewError, match="zip_path_invalid"):
+        inspect(archive)
+
+
+def test_zip_rejects_null_truncation_and_symlinks():
+    data = io.BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("sampleX.py", "")
+    truncated = data.getvalue().replace(b"sampleX.py", b"sample\x00.py")
+    with ZipFile(io.BytesIO(truncated)) as archive, pytest.raises(ReviewError, match="zip_path_invalid"):
+        inspect(archive)
+
+    link = ZipInfo("link.py")
+    link.create_system = 3
+    link.external_attr = 0o120777 << 16
+    data = io.BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr(link, "sample.py")
+    with ZipFile(data) as archive, pytest.raises(ReviewError, match="zip_member_invalid"):
+        inspect(archive)

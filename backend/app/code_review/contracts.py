@@ -13,7 +13,7 @@ class Record(BaseModel):
 
 
 class Span(Record):
-    path: Annotated[Short, Field(max_length=400)]
+    path: Annotated[str, StringConstraints(min_length=1, max_length=512)]
     start: int = Field(ge=1, le=300000)
     end: int = Field(ge=1, le=300000)
 

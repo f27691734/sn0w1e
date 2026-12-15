@@ -106,7 +106,7 @@ addControl()
           </div>
           <label class="task-field">要求 <textarea v-model.trim="control.requirement" required maxlength="480" rows="2"/></label>
           <div class="spans" v-for="(span, j) in control.scope" :key="j">
-            <label class="task-field">文件路径 <input v-model.trim="span.path" required maxlength="400"></label>
+            <label class="task-field">文件路径 <input v-model.trim="span.path" required maxlength="512"></label>
             <label class="task-field">起始行 <input v-model.number="span.start" type="number" required min="1"></label>
             <label class="task-field">结束行 <input v-model.number="span.end" type="number" required :min="span.start" :max="span.start + 119"></label>
             <el-button v-if="control.scope.length > 1" @click="control.scope.splice(j, 1)">移除片段</el-button>
