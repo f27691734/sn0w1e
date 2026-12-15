@@ -67,6 +67,9 @@ def authorize(request: Request, session=Depends(get_session)):
         return
     if path == "/api/v1/access":
         return
+    if path.startswith("/api/v1/code-review/"):
+        # The review router enforces ownership and action permissions for every job.
+        return
     if not path.startswith("/api/v1/security-agent/"):
         if actor.role != "admin":
             raise HTTPException(403, "历史业务接口仅限管理员。")

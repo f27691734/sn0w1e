@@ -36,7 +36,7 @@ def test_fresh_database_and_incremental_migration_only_add_core_tables(tmp_path,
         migrate('upgrade','head');migrate('check')
         assert old_rows()==before
         added=set(inspect(engine).get_table_names())-names-{'alembic_version'}
-        assert added=={'security_agent_operations','security_agent_work_items','security_agent_events','security_agent_artifacts','security_agent_manifests'}
+        assert added=={'security_agent_operations','security_agent_work_items','security_agent_events','security_agent_artifacts','security_agent_manifests','code_review_jobs','code_review_decisions'}
         migrate('downgrade','0012')
         assert old_rows()==before
         migrate('upgrade','head')
@@ -54,7 +54,7 @@ def test_downgrade_preserves_nonempty_new_core_store(tmp_path):
     environment={**os.environ,'AUDIT_DATABASE_URL':url}
     def migrate(action,target):
         return subprocess.run([sys.executable,'-m','alembic',action,target],cwd=BACKEND,env=environment,capture_output=True,text=True,timeout=45)
-    assert migrate('upgrade','head').returncode==0
+    assert migrate('upgrade','0017').returncode==0
     with engine.begin() as connection:
         connection.exec_driver_sql("INSERT INTO projects VALUES ('p','Core project','2026-12-10')")
         connection.exec_driver_sql("INSERT INTO repository_snapshots(id,project_id,storage_key,sha256,size_bytes,created_at) VALUES ('s','p','fixture.zip',?,1,'2026-12-10')",('0'*64,))

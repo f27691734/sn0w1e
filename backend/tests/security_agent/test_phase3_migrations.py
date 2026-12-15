@@ -101,7 +101,9 @@ def test_upgrade_preserves_both_upstream_stages_and_runs_phase3_and_protects_dow
         names = set(inspect(engine).get_table_names())
         migrate("upgrade", "head")
         migrate("check")
-        assert previous() == before and set(inspect(engine).get_table_names()) == names
+        assert previous() == before and set(inspect(engine).get_table_names()) == names | {
+            "code_review_jobs", "code_review_decisions"
+        }
         factory = sessionmaker(engine, expire_on_commit=False)
         with factory.begin() as session:
             assert session.scalar(select(WorkItem)).audit_state == {}
@@ -110,6 +112,7 @@ def test_upgrade_preserves_both_upstream_stages_and_runs_phase3_and_protects_dow
             (factory, repository[1], repository[2]), identifier, model, count=256
         )
         assert result.status == "phase_3_completed", result.error_code
+        migrate("downgrade", "0017")
         refused = migrate("downgrade", "0016", False)
         assert "downgrade would destroy audit records" in refused.stderr
         assert "audit_state" in {

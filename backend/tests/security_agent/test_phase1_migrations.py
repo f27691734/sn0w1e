@@ -65,6 +65,7 @@ def test_phase1_incremental_migration_preserves_artifact_core_and_runs_recon(rep
             current=create(session,RepositoryGateway(session,repository[1]),model,request)
         result=drain((factory,repository[1],snapshot),current.id,model)
         assert result.status=='phase_1_completed',result.error_code
+        migrate('downgrade','0017')
         names=set(inspect(engine).get_table_names())
         failed=migrate('downgrade','0014',False)
         assert 'downgrade would destroy audit records' in failed.stderr

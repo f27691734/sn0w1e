@@ -64,6 +64,7 @@ def test_incremental_artifact_upgrade_preserves_core_checkpoint_and_blocks_loss(
             current=create(session,RepositoryGateway(session,repository[1]),model,request)
         result=drain((factory,repository[1],snapshot),current.id,model)
         assert result.status=='artifacts_validated',result.error_code
+        migrate('downgrade','0017')
         names=set(inspect(engine).get_table_names())
         failed=migrate('downgrade','0013',False)
         assert 'downgrade would destroy audit records' in failed.stderr

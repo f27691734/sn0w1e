@@ -13,6 +13,8 @@ RUN install -d -o audit -g audit -m 0700 /data/reports \
 COPY --chown=audit:audit pyproject.toml alembic.ini ./
 COPY --chown=audit:audit app ./app
 COPY --chown=audit:audit alembic ./alembic
+COPY --chown=audit:audit sn0w1e_runtime/skills ./sn0w1e_runtime/skills
+RUN chmod -R a+rX sn0w1e_runtime/skills
 RUN --mount=type=secret,id=build_ca \
     if [ -r /run/secrets/build_ca ]; then export PIP_CERT=/run/secrets/build_ca; fi \
     && pip install --no-cache-dir .

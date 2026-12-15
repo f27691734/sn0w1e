@@ -51,6 +51,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       CELERY_BROKER_URL: redis://redis:6379/0
       AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_LEGACY_EXECUTION: ${AUDIT_LEGACY_EXECUTION:-false}
       AUDIT_REPORT_ROOT: /data/reports
       AUDIT_LLM_PROVIDER: ${AUDIT_LLM_PROVIDER:-mock}
       AUDIT_LLM_BASE_URL: ${AUDIT_LLM_BASE_URL:-}
@@ -60,6 +61,7 @@ services:
       AUDIT_SECURITY_AGENT_ARTIFACT_ROOT: ${AUDIT_SECURITY_AGENT_ARTIFACT_ROOT:-/data/reports/security-agent-artifacts}
       AUDIT_LLM_TIMEOUT: ${AUDIT_LLM_TIMEOUT:-30}
       AUDIT_MODEL_RATE: ${AUDIT_MODEL_RATE:-}
+      AUDIT_CODEAGENT_KEY: ${AUDIT_CODEAGENT_KEY:-}
       AUDIT_ACCESS_POLICY: ${AUDIT_ACCESS_POLICY:-}
       AUDIT_LLM_STREAM: ${AUDIT_LLM_STREAM:-false}
       AUDIT_LLM_READ_TIMEOUT: ${AUDIT_LLM_READ_TIMEOUT:-}
@@ -121,7 +123,7 @@ services:
     - app.worker:celery
     - worker
     - -Q
-    - scanner,reports
+    - reports
     - --concurrency=1
     - --loglevel=INFO
     - --hostname=scanner@%h
@@ -137,6 +139,7 @@ services:
     networks:
     - data
   agent-worker:
+    profiles: [legacy]
     image: ${COMPOSE_PROJECT_NAME}-backend:local
     build: ./backend
     init: true
@@ -189,6 +192,66 @@ services:
     networks:
     - data
     - agent-egress
+  review-worker:
+    image: ${COMPOSE_PROJECT_NAME}-backend:local
+    init: true
+    command: [python, -m, app.code_review.workflow]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: audit
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      AUDIT_STORAGE_ROOT: /data/uploads
+      AUDIT_CODEAGENT_KEY: ${AUDIT_CODEAGENT_KEY:-}
+    volumes:
+    - uploads:/data/uploads:ro
+    security_opt: *id001
+    cap_drop: *id002
+    mem_limit: 512m
+    pids_limit: 64
+    networks: [data, review-bridge]
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+  codeagent:
+    profiles: [live-review]
+    image: ${AUDIT_CODEAGENT_IMAGE:-sn0w1e/agent-base:py312-ca1.2615.02.05-r1}
+    init: true
+    user: '10001:10001'
+    read_only: true
+    entrypoint: [python3, -B, -u, /opt/review/web_bridge.py]
+    environment:
+      AUDIT_CODEAGENT_KEY: ${AUDIT_CODEAGENT_KEY:-}
+      PYTHONPATH: /opt/review
+    volumes:
+    - type: bind
+      source: ./backend/sn0w1e_runtime
+      target: /opt/review
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${R0_CAC_DIR:-/nonexistent/sn0w1e-cac}
+      target: /home/runner/.cac
+      bind:
+        create_host_path: false
+    tmpfs:
+    - /tmp:rw,nosuid,nodev,size=128m,mode=1777
+    - /home/runner/codeagentcli/temp:rw,nosuid,nodev,size=256m,mode=1777
+    - /home/runner/.local/bin:rw,nosuid,nodev,size=8m,uid=10001,gid=10001,mode=700
+    - /home/runner/.cache:rw,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=700
+    logging:
+      driver: json-file
+      options:
+        max-size: '5m'
+        max-file: '2'
+    security_opt: *id001
+    cap_drop: *id002
+    mem_limit: 2g
+    cpus: 1
+    pids_limit: 128
+    networks: [review-bridge, agent-egress]
   frontend:
     build: ./frontend
     ports:
@@ -221,6 +284,8 @@ volumes:
   reports: null
 networks:
   web: null
+  review-bridge:
+    internal: true
   agent-egress: null
   data:
     internal: true

@@ -1,27 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { CloudUpload, FileArchive, X, Sparkles, FlaskConical, ArrowRight, ScanSearch, Network, CodeXml, ShieldCheck } from '@lucide/vue'
 import { useRouter } from 'vue-router'
-import { access, errorMessage, post } from '../api'
+import { errorMessage, post } from '../api'
 
 const router = useRouter()
 const projectName = ref('')
 const archive = ref<File>()
 const mode = ref<'model'|'simulation'>('model')
-const recordTrace = ref(false)
-const auxiliaryStatic = ref(true)
-const scope = ref('full_audit')
 const busy = ref(false)
 const error = ref('')
 
 const dragging=ref(false)
 const input=ref<HTMLInputElement>()
 const stages=[
-  { title:'信息收集', desc:'整理语言、框架与接口，建立项目画像', icon:ScanSearch },
-  { title:'威胁面分析', desc:'梳理外部入口与信任边界', icon:Network },
-  { title:'代码调查', desc:'记录风险候选与证据，交由人工复核', icon:CodeXml }
+  { title:'项目画像', desc:'读取 ZIP 文件清单与语言线索', icon:ScanSearch },
+  { title:'范围与计划', desc:'指定要复核的控制要求和代码范围', icon:Network },
+  { title:'CodeAgent 审阅', desc:'复核指定要求，生成报告并交由人工确认', icon:CodeXml }
 ]
-const enabled=computed(()=>scope.value==='full_audit'?3:scope.value==='threat_surface'?2:1)
 const modes=[{id:'model',name:'AI 分析',icon:Sparkles},{id:'simulation',name:'模拟运行',icon:FlaskConical}] as const
 function choose(files:FileList|null){
   dragging.value=false
@@ -51,15 +47,12 @@ async function submit() {
   }
   const body = new FormData()
   body.set('archive', file)
-  body.set('project_name', projectName.value.trim())
-  body.set('execution_scope',scope.value)
-  body.set('execution_mode',mode.value)
-  body.set('trace_enabled',String(recordTrace.value))
-  body.set('auxiliary_static',String(auxiliaryStatic.value))
+  body.set('project', projectName.value.trim())
+  body.set('simulation', String(mode.value === 'simulation'))
   busy.value = true
   try {
-    const scan = await post<{id:string}>('/security-agent/uploads', body)
-    await router.push('/operations/' + scan.id)
+    const scan = await post<{id:string}>('/code-review/uploads', body)
+    await router.push('/code-reviews/' + scan.id)
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -69,7 +62,7 @@ async function submit() {
 </script>
 
 <template>
-  <header class="page-header"><h1>新建扫描</h1></header>
+  <header class="page-header"><h1>新建代码审阅</h1></header>
   <form class="create" @submit.prevent="submit">
     <section class="panel">
       <h2>项目与代码</h2>
@@ -91,31 +84,18 @@ async function submit() {
         <button v-if="archive" type="button" class="icon-btn remove" aria-label="移除文件" @click="archive=undefined"><X/></button>
       </div>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
-      <h2 class="divided">扫描设置</h2>
+      <h2 class="divided">审阅设置</h2>
       <div class="settings">
         <div><label>执行模式</label><div class="segment"><button type="button" v-for="m in modes" :key="m.id" :class="{on:mode===m.id}" :aria-pressed="mode===m.id" @click="mode=m.id"><component :is="m.icon" :size="16"/> {{m.name}}</button></div></div>
-        <div><label for="scope">执行范围</label><el-select v-model="scope" id="scope" aria-label="执行范围">
-          <el-option value="full_audit" label="完整流程"/>
-          <el-option value="information_collection" label="仅信息收集"/>
-          <el-option value="threat_surface" label="执行至威胁面分析"/>
-        </el-select></div>
-      </div>
-      <div v-if="scope==='full_audit'" class="switch-row">
-        <div>辅助静态规则<p>与 AI 扫描配合使用，无需提前运行。</p></div>
-        <el-switch v-model="auxiliaryStatic" aria-label="启用辅助静态规则"/>
-      </div>
-      <div v-if="access.trace" class="switch-row">
-        <div>记录模型对话<p>保留请求、响应与工具结果，可能包含项目源码。</p></div>
-        <el-switch v-model="recordTrace" aria-label="记录模型对话"/>
       </div>
     </section>
     <aside class="panel preview">
       <div class="section-head"><h2>执行流程</h2><span class="badge" :class="{paused:mode==='simulation'}">{{mode==='model'?'真实模型':'模拟模式'}}</span></div>
-      <div v-for="(step,i) in stages" :key="step.title" class="stage" :class="{omit:i>=enabled}">
+      <div v-for="step in stages" :key="step.title" class="stage">
         <i><component :is="step.icon" :size="19"/></i>
-        <div><strong>{{step.title}}</strong><p>{{i>=enabled?'本次跳过':step.desc}}</p></div>
+        <div><strong>{{step.title}}</strong><p>{{step.desc}}</p></div>
       </div>
-      <div class="safety"><ShieldCheck :size="17"/>{{ mode==='model'?'使用已配置的模型服务。扫描不会执行动态验证或自动利用。':'仅演示流程，模拟结果不代表真实审计结论。' }}</div>
+      <div class="safety"><ShieldCheck :size="17"/>{{ mode==='model'?'使用已配置的企业 CodeAgent 服务。':'仅演示流程，模拟结果不代表真实审计结论。' }}</div>
       <el-button native-type="submit" type="primary" :loading="busy" :disabled="busy||!projectName.trim()||!archive">
         {{busy?'正在提交…':mode==='model'?'启动 AI 分析':'启动模拟运行'}} <ArrowRight v-if="!busy"/>
       </el-button>

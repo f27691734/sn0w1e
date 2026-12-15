@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -16,6 +17,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .access import Actor, authorize
 from .agent_console import router as agent_console_router
+from .code_review.api import router as code_review_router
 from .context.api import router as context_router
 from .security_agent.api import router as security_agent_router
 from .reports.api import router as reports_router
@@ -62,16 +64,26 @@ class RequestGuardMiddleware:
             if not same_origin:
                 await error_response(403, "Cross-origin submission is not allowed.")(scope, receive, send)
                 return
-        if scope["path"].rstrip("/") not in {f"{API}/scans", f"{API}/security-agent/uploads"}:
+        path = scope["path"].rstrip("/")
+        if os.getenv("AUDIT_LEGACY_EXECUTION", "false").lower() != "true" and (
+            path == f"{API}/scans" or
+            path.startswith(f"{API}/security-agent/") and not path.endswith("/reviews")
+        ):
+            await error_response(410, "请从新建任务进入 CodeAgent 审阅。")(scope, receive, send)
+            return
+        upload_path = path in {f"{API}/scans", f"{API}/security-agent/uploads", f"{API}/code-review/uploads"}
+        if not upload_path and not path.startswith(f"{API}/code-review/"):
             await self.app(scope, receive, send)
             return
+        request_limit = MAX_REQUEST_BYTES if upload_path else 160 * 1024
+        size_error = "ZIP exceeds the upload limit." if upload_path else "Request exceeds the review input limit."
         content_length = request.headers.get("content-length")
         if content_length is not None:
             if not content_length.isascii() or not content_length.isdecimal() or len(content_length) > 16:
                 await error_response(400, "Invalid Content-Length.")(scope, receive, send)
                 return
-            if int(content_length) > MAX_REQUEST_BYTES:
-                await error_response(413, "ZIP exceeds the upload limit.")(scope, receive, send)
+            if int(content_length) > request_limit:
+                await error_response(413, size_error)(scope, receive, send)
                 return
         received = 0
 
@@ -79,8 +91,8 @@ class RequestGuardMiddleware:
             nonlocal received
             message = await receive()
             received += len(message.get("body", b""))
-            if received > MAX_REQUEST_BYTES:
-                raise HTTPException(413, "ZIP exceeds the upload limit.")
+            if received > request_limit:
+                raise HTTPException(413, size_error)
             return message
 
         await self.app(scope, bounded_receive, send)
@@ -88,6 +100,7 @@ class RequestGuardMiddleware:
 
 app = FastAPI(dependencies=[Depends(authorize)], title="AI Security Audit Platform", version="0.6.1", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(RequestGuardMiddleware)
+app.include_router(code_review_router)
 app.include_router(context_router)
 app.include_router(security_agent_router)
 app.include_router(agent_console_router)
