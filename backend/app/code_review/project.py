@@ -11,7 +11,8 @@ from zipfile import BadZipFile
 from sqlalchemy import func, insert, select, update
 
 from .archive import BLOCKED, EXT, MAX_FILE, ReviewError, inspect, metadata, verified_open
-from .gateway import rules, versions
+from .gateway import rules, versions, provenance
+from .prompting import LEGACY
 from .models import ProjectFile, ProjectFinding, ProjectModule, ProjectUnit
 
 PROJECT_STAGES = (
@@ -106,7 +107,7 @@ def source_lines(storage, job, source):
         info = archive.NameToInfo.get(source.path)
         if info is None:
             # Archives with Windows separators or dot prefixes need the canonical index.
-            info = inspect(archive).get(source.path)
+            info = inspect(archive, job.checkpoint.get("encoding", "cp437")).get(source.path)
         if info is None or info.file_size != source.size or info.file_size > MAX_FILE:
             raise ReviewError("scope_file_inaccessible")
         with archive.open(info) as reader:
@@ -231,6 +232,8 @@ def finding_rows(job, unit, source, check, challenge, locations, catalog):
             "result": {"title": observation["title"], "rule": observation["rule"],
                        "requirement": catalog[observation["rule"]][0],
                        "assessment": observation, "challenge": verdict, "evidence": evidence,
+                       "partial_scope": check.get("scope_partial"),
+                       "auxiliary_excerpts": check.get("auxiliary_excerpts"),
                        "scope": [{"path": source.path, "start": unit.start, "end": unit.end}]},
         }
 
@@ -275,8 +278,10 @@ def assess_unit(db, job, storage, step, call, catalog, challenge):
                     "controls": {key: catalog[key][1] for key in selected},
                 }
                 if not challenge:
-                    values["assessment"] = call("project_assess", payload, set(locations))
+                    values["assessment"] = call("project_assess", payload, set(locations), unit.id)
                     values["assessment"]["peer_ids"] = peer_ids
+                    values["assessment"]["scope_partial"] = unit.start > 1 or unit.end < source.lines
+                    values["assessment"]["auxiliary_excerpts"] = len(context)
                     values["assessment"]["evidence"] = {ref: locations[ref] for o in
                         values["assessment"]["observations"] for ref in o["references"]}
                     values["status"] = "assessed"
@@ -287,7 +292,7 @@ def assess_unit(db, job, storage, step, call, catalog, challenge):
                     prior = unit.assessment["evidence"]
                     if any(locations.get(ref) != item for ref, item in prior.items()):
                         raise ReviewError("scope_peer_evidence_changed")
-                    response = call("project_challenge", payload, set(locations))
+                    response = call("project_challenge", payload, set(locations), unit.id)
                     values["challenge"] = response
                     gap = (unit.assessment["incomplete"] or response["coverage"] != "agree")
                     values["status"] = "needs_info" if gap else "reviewed"
@@ -305,7 +310,22 @@ def assess_unit(db, job, storage, step, call, catalog, challenge):
                                          unit.assessment["evidence"], catalog))
     step.updates.append((ProjectUnit, unit.id, values))
     if findings:
-        step.inserts.append((ProjectFinding, findings))
+        # Recovery of a failed challenge uses the unchanged assessment and the same IDs.
+        prior = {f.id: f for f in db.scalars(select(ProjectFinding).where(ProjectFinding.unit_id == unit.id))}
+        if not prior:
+            step.inserts.append((ProjectFinding, findings))
+        elif set(prior) != {row["id"] for row in findings}:
+            raise ReviewError("recovery_identity_changed")
+        else:
+            for row in findings:
+                old = prior[row["id"]]
+                if old.result["assessment"] != row["result"]["assessment"]:
+                    raise ReviewError("recovery_identity_changed")
+                if values.get("challenge"):
+                    row["result"]["before_recovery"] = old.result
+                    step.updates.append((ProjectFinding, old.id, {
+                        "result": row["result"], "disposition": row["disposition"]}))
+
     remaining = db.scalars(select(ProjectUnit.status).where(
         ProjectUnit.file_id == source.id, ProjectUnit.id != unit.id
     )).all()
@@ -334,6 +354,9 @@ def report_artifacts(db, job_id):
             stats["planned"] += 1
             stats["checked"] += int(rule in checked)
             stats["gaps"] += int(unit.status in {"needs_info", "blocked"} or rule not in checked)
+            for label, test in (("shared_gaps", unit.status in {"needs_info", "blocked"}),
+                                ("unchecked", rule not in checked)):
+                stats[label] = stats.get(label, 0) + int(test)
     findings = Counter()
     for rule, result in db.execute(select(ProjectFinding.disposition, ProjectFinding.result)
                                    .where(ProjectFinding.job_id == job_id)
@@ -349,13 +372,15 @@ def report_artifacts(db, job_id):
 def run_project_unit(db, job, storage, gateway, state):
     stage = job.stage
     step = Step(state, stage)
-    current_versions = versions(project=True)
+    current_versions = versions(project=True, edition=state.get("edition", LEGACY))
     if state.get("versions", current_versions) != current_versions:
         raise ReviewError("workflow_version_changed")
     state["versions"] = current_versions
+    if "knowledge" not in state and not job.simulation:
+        state["knowledge"] = provenance()
     documents = state["documents"]
 
-    def call(name, data, refs=None):
+    def call(name, data, refs=None, unit_id=None):
         if job.simulation:
             if name == "project_plan":
                 return {"notes": [], "gaps": [], "modules": [
@@ -363,6 +388,8 @@ def run_project_unit(db, job, storage, gateway, state):
                     for m in data["modules"]
                 ]}
             return SIMULATED[name]
+        if hasattr(gateway, "unit"):
+            gateway.unit = unit_id
         answer, receipts = gateway.stage(name, data, refs)
         state["receipts"] += receipts
         return answer
@@ -372,7 +399,7 @@ def run_project_unit(db, job, storage, gateway, state):
             return call(f"project_{name}", payload)
         except ReviewError as exc:
             code = str(exc)
-            if not advisory and not code.startswith("contract_"):
+            if code in {"cancelled", "call_budget_exhausted", "time_budget_exhausted", "low_space", "auth_error"} or (not advisory and not code.startswith("contract_")):
                 raise
             gaps = documents.setdefault("limitations", {"gaps": []})["gaps"]
             issue = f"{name}: {code}"
@@ -383,7 +410,7 @@ def run_project_unit(db, job, storage, gateway, state):
     if stage == "profile":
         if "inventory" not in state:
             with verified_open(storage, job.archive_key, job.archive_hash) as archive:
-                entries = inspect(archive)
+                entries = inspect(archive, state.get("encoding", "cp437"))
                 summary = metadata(entries)
                 modules, files = inventory_rows(job.id, entries)
             markers = sorted({m for module in modules for m in module["profile"]["manifests"]})
@@ -463,6 +490,7 @@ def run_project_unit(db, job, storage, gateway, state):
             ProjectFinding.job_id == job.id
         ).order_by(ProjectFinding.id).limit(24)).all()
         coverage, counts, policies = report_artifacts(db, job.id)
+        state["reflection_sample"] = {"total": sum(counts.values()), "sample": len(findings)}
         documents["reflection"] = document("reflection", {
             "coverage": coverage, "findings": counts, "policies": policies,
             "sample": [{"rule": f.result["rule"], "state": f.disposition,
@@ -476,6 +504,7 @@ def run_project_unit(db, job, storage, gateway, state):
                                "findings": findings}
         documents["compliance"] = {"summary": "按本次工作项统计各条款的判读与缺口",
                                    "policies": policies}
+        state.pop("recovering", None)
         has_gaps = "limitations" in documents or any(counts[k] for k in ("blocked", "needs_info", "ready", "pending"))
         step.status = "partial" if has_gaps else "completed"
         return step

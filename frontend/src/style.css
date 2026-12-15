@@ -152,3 +152,18 @@ kbd{font:11px system-ui;padding:2px 5px;background:var(--surface);border:1px sol
 }
 @media(max-width:420px){.crumb{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Compact native filters in the review console. */
+.review-console{overflow-wrap:anywhere;margin:16px 0;scroll-margin-top:18px}
+.review-console .line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.review-console .line button,.review-console summary{font-size:13px}
+.review-console input:not([type=checkbox]),.review-console select{border:1px solid var(--border);background:var(--surface);border-radius:7px;padding:8px;max-width:100%;min-width:0;font-size:13px}
+.review-console select{cursor:pointer}
+.review-console .spacer{flex:1}
+.review-console .more{color:var(--primary);font-weight:550}
+.review-console .warn{color:var(--warn)}
+.review-console .list-item{padding:13px 0;border-top:1px solid var(--border)}
+.review-console .soft{background:var(--tint);padding:13px;border-radius:8px;margin:10px 0}
+.review-console .filter-input{flex:1 1 220px}
+.review-console h2{margin:0}
+@media(max-width:650px){.review-console{padding:14px}.review-console .line{gap:7px}}

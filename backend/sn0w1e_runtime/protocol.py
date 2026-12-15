@@ -43,6 +43,8 @@ def category(raw):
         )
     ):
         return "auth_error"
+    if b"rate limit" in text or b"too many requests" in text:
+        return "rate_limited"
     if b"certificate" in text:
         return "certificate_error"
     if b"unknown option" in text:
@@ -59,6 +61,8 @@ class Stream:
         self.counts = Counter()
         self.usage = {}
         self.answer = None
+        self.model = None
+        self.text_seen = False
 
     def ingest(self, raw):
         data = decode(raw)
@@ -86,6 +90,21 @@ class Stream:
                 if self.session and sid != self.session:
                     raise Failure("session_changed")
                 self.session = sid
+        if kind == "system" and data.get("subtype") == "init":
+            model = data.get("model")
+            if isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9_./:+-]{1,100}", model):
+                self.model = model
+        if kind == "stream_event":
+            event = data.get("event")
+            delta = event.get("delta") if isinstance(event, dict) else None
+            if isinstance(delta, dict) and delta.get("type") == "text_delta" and delta.get("text"):
+                self.text_seen = True
+        if kind == "assistant":
+            message = data.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "text"
+                                                 and b.get("text") for b in content):
+                self.text_seen = True
         if kind == "system" and data.get("subtype") == "init" and data.get("tools"):
             raise Failure("tools_not_disabled")
         if kind in ("assistant", "user", "stream_event"):

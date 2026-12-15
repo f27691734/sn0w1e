@@ -43,19 +43,43 @@ def canonical_path(name, *, directory=False):
     return path
 
 
-def inspect(archive):
+def member_name(item, encoding):
+    name = item.orig_filename
+    if item.flag_bits & 0x800 or name.isascii() or encoding == "cp437":
+        return name
+    try:
+        raw = name.encode("cp437")
+        if encoding == "auto":
+            choices = set()
+            for codec in ("utf-8", "gb18030"):
+                try:
+                    choices.add(raw.decode(codec))
+                except UnicodeError:
+                    pass
+            if len(choices) != 1:
+                raise ReviewError("zip_name_ambiguous")
+            return choices.pop()
+        if encoding in {"utf-8", "gb18030"}:
+            return raw.decode(encoding)
+    except UnicodeError:
+        pass
+    raise ReviewError("zip_encoding_invalid")
+
+
+def inspect(archive, encoding="cp437"):
     entries = {}
     seen = set()
     total = 0
     for index, item in enumerate(archive.infolist()):
         if index >= MAX_ENTRIES:
             raise ReviewError("zip_entry_limit")
-        directory = item.orig_filename.endswith(("/", '\\'))
+        original = member_name(item, encoding)
+        directory = original.endswith(("/", '\\'))
         expected_type = stat.S_IFDIR if directory else stat.S_IFREG
         if (stat.S_IFMT(item.external_attr >> 16) not in (0, expected_type)
                 or item.flag_bits & 1 or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
             raise ReviewError("zip_member_invalid")
-        name = canonical_path(item.orig_filename, directory=directory)
+        name = canonical_path(original, directory=directory)
         if name in seen:
             raise ReviewError("zip_path_invalid")
         seen.add(name)

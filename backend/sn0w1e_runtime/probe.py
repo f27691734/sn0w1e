@@ -66,6 +66,8 @@ def preflight(root, install, guard=None):
     if not match:
         raise Failure("unrecognized_version")
     help_text = run([cli, "--help"], env, root, stats, guard or (lambda: STOP))
+    if hasattr(guard, "__self__") and hasattr(guard.__self__, "capabilities"):
+        guard.__self__.capabilities(match[0].decode(), help_text)
     missing = [flag for flag in FLAGS if flag.encode() not in help_text]
     emit(
         step="preflight",
@@ -128,6 +130,8 @@ def exchange(home, install, token, label, prompt, help_text, session=None, monit
             monitor.log("first_event", stage=label, kind=kind)
 
     seen = Stream(notify=notify)
+    if monitor and hasattr(monitor, "observe"):
+        monitor.observe(stats, seen)
     emit(step=label, status="starting")
     try:
         run(

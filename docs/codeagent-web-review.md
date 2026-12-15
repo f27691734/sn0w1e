@@ -1,12 +1,12 @@
 # CodeAgent Web 项目审阅
 
-适用基线为 `project-review-22c541288b80`。旧版命令行实验包及三阶段应用包的启动命令不同。
+使用空数据目录部署。新项目的运行与验收见 [运行手册](review-operations.md)。
 
 在「新建代码审阅」选择「自动规划」，上传 ZIP，确认允许企业模型读取本次审阅所需源码，然后点击「启动 AI 分析」。自动规划会生成项目画像、信任边界、模块计划与工作项，后台依次执行判读、独立复核和报告生成。项目名称默认取 ZIP 文件名，架构说明选填。已有事项可从「指定片段复核」入口单独复核。
 
 ## 内网安装与启动
 
-需要 Linux x86_64、已有 Docker Engine、Python 3、GNU Bash，以及可用的 CodeAgent 镜像和已登录的专用 `.cac` 目录。包内提供独立版 Docker Compose v2.24.7、前端构建产物、Python 应用、数据库迁移、桥接代码和阶段提示词。应用不在启动时拉镜像或安装依赖。
+需要 Linux x86_64、已有 Docker Engine、Python 3.6 以上、curl、GNU Bash，以及可用的 CodeAgent 镜像和已登录的专用 `.cac` 目录。包内提供独立版 Docker Compose v2.24.7、前端构建产物、Python 应用、数据库迁移、桥接代码和阶段提示词。应用不在启动时拉镜像或安装依赖。
 
 预先准备以下镜像。如果内网已经导入兼容镜像，但本机标签不同，在 `.env` 设置表中的变量。
 
@@ -18,47 +18,25 @@
 | Redis | `ai-security-audit-redis:offline-42b1d76f3038` | `REVIEW_REDIS_IMAGE` |
 | CodeAgent | `sn0w1e/agent-base:py312-ca1.2615.02.05-r1` | `AUDIT_CODEAGENT_IMAGE` |
 
-登录目录沿用内网验证过的实际路径，要求实体目录、UID 10001、权限 700。同一个登录目录由一个审阅服务使用，避免并行修改 CLI 状态。将 Release 的 ZIP 放到中转服务器，再从目标主机下载。下面的命令用于新装。新装示例使用 8089。若已占用，在提示时输入可用端口。使用已有安装时请直接看升级章节，不要在同一主机上重复启动同名项目。
+登录目录沿用已登录的专用 .cac 实体目录，要求 UID 10001 和权限 700。8089 与登录目录必须空闲。先将本次发布的 sn0w1e-web-review.zip 放到内网中转服务。可按上表 export 自定义镜像标签。
 
-```bash
+~~~bash
 (
 set -eu
-read -r -p '中转服务器地址（含协议与端口）: ' REVIEW_MIRROR
-read -r -p '新装目录的绝对路径: ' REVIEW_HOME
-read -r -p '已有 .cac 绝对路径: ' REVIEW_LOGIN
-[[ "$REVIEW_HOME" = /* && ! -e "$REVIEW_HOME" && ! -L "$REVIEW_HOME" ]] || { echo "请指定未使用的新装目录"; exit 1; }
-install -d -m 700 "$REVIEW_HOME"
-cd "$REVIEW_HOME"
-curl -fSL "${REVIEW_MIRROR%/}/sn0w1e-web-review.zip" -o sn0w1e-web-review.zip
-python3 -m zipfile -e sn0w1e-web-review.zip .
+read -r -p '中转服务地址（含协议与端口）: ' REVIEW_MIRROR
+read -r -p '已登录 .cac 的绝对路径: ' REVIEW_LOGIN
+install_root=$(mktemp -d "$PWD/review.XXXXXXXX")
+cd "$install_root"
+curl -fSL "${REVIEW_MIRROR%/}/sn0w1e-web-review.zip" -o web.zip
+python3 -m zipfile -e web.zip .
 cd sn0w1e-web-review
+pwd
 cat revision.txt
-bash setup.sh "$REVIEW_LOGIN"
-read -r -p '服务端口（默认 8089）: ' REVIEW_PORT
-REVIEW_PORT=${REVIEW_PORT:-8089}
-[[ "$REVIEW_PORT" =~ ^[1-9][0-9]{0,4}$ && "$REVIEW_PORT" -le 65535 ]] || exit 1
-sed -i "s/^AUDIT_PORT=.*/AUDIT_PORT=$REVIEW_PORT/" .env
-./docker-compose --profile live-review up -d --no-build --pull never --wait
-./docker-compose --profile live-review ps
-curl -fsS "http://127.0.0.1:$REVIEW_PORT/api/v1/health"
+bash start.sh "$REVIEW_LOGIN"
 )
-```
+~~~
 
-首次初始化生成网页管理员令牌，文件为 `.review-admin-token`，默认映射 `0.0.0.0:8089`。数据库、上传和报告在部署目录的 `data/` 下。CodeAgent 与前端、API 分容器运行，桥接端口只在内部网络使用。兼容实际 CLI 的默认可写容器模式，保留独立的内存、进程、日志和临时目录限制。启动后用既有的小 ZIP 做一次真实验收，避免把模拟结果用于人工裁决。
-
-### 升级 Web 审阅版本
-
-在旧部署目录外解压 ZIP。记录当前版本，备份 `.env`、令牌和数据库后，将新包内的 `backend/`、`frontend/`、`compose.yaml`、`docker-compose`、`setup.sh`、`README.md`、`revision.txt` 替换至旧部署目录。保留旧部署目录名称、`.env`、`data/`、`.review-admin-token`、登录目录及本机 Compose 覆盖文件。在旧部署目录执行以下命令。服务启动时应用增量迁移。
-
-```bash
-bash setup.sh
-./docker-compose --profile live-review config --quiet
-./docker-compose --profile live-review up -d --no-build --pull never --wait --force-recreate backend review-worker frontend codeagent
-./docker-compose --profile live-review exec -T backend alembic current
-./docker-compose --profile live-review logs --tail 80 review-worker codeagent
-```
-
-使用自定义 Compose 覆盖文件的部署，在 `up`、`config` 等命令保留原来的 `-f` 参数。观察真实运行日志时，桥接输出首个事件和调用完成事件，日志仅含协议摘要。单次调用最多 600 秒，480 秒无有效进展时收回进程。主机数据盘应定期查看 CLI 登录目录的空间使用。
+首次安装在当前部署目录创建 .env 和 .review-admin-token，默认映射 0.0.0.0:8089。仅允许受信任的内网访问。若需调整端口，改为先执行 bash setup.sh "$REVIEW_LOGIN"，修改 .env 的 AUDIT_PORT 后执行 bash start.sh。新安装包含 frontend、backend、postgres、redis、review-worker、codeagent 六个服务。所有数据写入本项目目录和指定的登录目录，容器可写层和 Docker 日志仍位于 Docker 数据盘。启停使用随包提供的 ./docker-compose --profile live-review。停止命令为 ./docker-compose --profile live-review stop。
 
 ## 页面流程与验收
 

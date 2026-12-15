@@ -135,8 +135,16 @@ def run(argv, env, cwd, stats, cancelled, stream=None, prompt="", timeout=30, id
                             line, _, buf = buf.partition(b"\n")
                             if len(line) > LINE_LIMIT:
                                 raise Failure("line_limit")
-                            if line.strip() and stream.ingest(bytes(line)):
-                                progress = time.monotonic()
+                            if line.strip():
+                                tick = time.monotonic()
+                                offset = round((tick - start) * 1000)
+                                stats.setdefault("first_event_ms", offset)
+                                if stream.ingest(bytes(line)):
+                                    stats.setdefault("first_progress_ms", offset)
+                                    stats["last_progress_ms"] = offset
+                                    progress = tick
+                                if getattr(stream, "text_seen", False):
+                                    stats.setdefault("first_text_ms", offset)
                     if len(buf) > LINE_LIMIT:
                         raise Failure("line_limit")
             if cancelled():

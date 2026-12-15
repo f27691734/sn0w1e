@@ -30,6 +30,9 @@ class Decision(Base):
     job_id: Mapped[str] = mapped_column(ForeignKey("code_review_jobs.id"), index=True)
     control_id: Mapped[str] = mapped_column(String(48))
     reviewer: Mapped[str] = mapped_column(String(48))
+    nature: Mapped[str | None] = mapped_column(String(24))
+    feedback: Mapped[str | None] = mapped_column(String(24))
+    review_seconds: Mapped[int | None]
     verdict: Mapped[str] = mapped_column(String(24))
     note: Mapped[str] = mapped_column(Text)
     rating: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
@@ -81,3 +84,19 @@ class ProjectFinding(Base):
     unit_id: Mapped[str] = mapped_column(ForeignKey("code_review_units.id"), index=True)
     disposition: Mapped[str] = mapped_column(String(24))
     result: Mapped[dict] = mapped_column(JSON)
+
+
+class ReviewCall(Base):
+    """One attempt, including rejected responses. No request or response text."""
+    __tablename__ = "code_review_calls"
+    __table_args__ = (Index("ix_review_call_timeline", "job_id", "started"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("code_review_jobs.id"))
+    unit_id: Mapped[str | None] = mapped_column(String(48))
+    stage: Mapped[str] = mapped_column(String(24))
+    kind: Mapped[str] = mapped_column(String(16))
+    started: Mapped[int] = mapped_column()
+    elapsed_ms: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(16))
+    error: Mapped[str | None] = mapped_column(String(96))
+    metrics: Mapped[dict] = mapped_column(JSON)

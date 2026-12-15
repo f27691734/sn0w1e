@@ -87,6 +87,9 @@ class Reflection(Record):
 
 
 class ReviewInput(Record):
+    nature: Literal["vulnerability", "standard", "functional", "unknown"] | None = None
+    feedback: Literal["corrected", "clarified", "unchanged", "unknown"] | None = None
+    review_seconds: int | None = Field(default=None, ge=0, le=86400)
     verdict: Literal["confirmed", "false_positive", "needs_info", "pending"]
     note: Short
     cvss_vector: Annotated[str, StringConstraints(max_length=100)] | None = None
@@ -123,6 +126,10 @@ class ProjectPlan(Plan):
 
 
 class ProjectObservation(Assessment):
+    category: Literal["candidate", "standard", "functional", "unknown"] = "unknown"
+    topic: Subject | None = None
+    primary: str | None = Field(default=None, max_length=24)
+    related_note: Short | None = None
     title: Subject
     rule: str = Field(pattern=r"^SC-[A-Z]+-[0-9]{2}$")
     verdict: Literal["deviation", "uncertain"]

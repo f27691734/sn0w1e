@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 BRIDGE_FILES = ("web_bridge.py", "probe.py", "process.py", "protocol.py")
-BACKEND_SERVICES = ("backend", "scanner-worker", "review-worker")
+BACKEND_SERVICES = ("backend", "review-worker")
 EXCLUDED = shutil.ignore_patterns("__pycache__", "*.pyc", ".ruff_cache", ".pytest_cache")
 
 
@@ -31,6 +31,10 @@ def bundle(dest, compose, license_file):
         shutil.copyfile(compose, staging / "docker-compose")
         shutil.copyfile(license_file, staging / "docker-compose.LICENSE")
         shutil.copyfile(ROOT / "scripts/setup-code-review.sh", staging / "setup.sh")
+        shutil.copyfile(ROOT / "scripts/start-code-review.sh", staging / "start.sh")
+        shutil.copyfile(ROOT / "scripts/storage-code-review.sh", staging / "storage.sh")
+        shutil.copyfile(ROOT / "scripts/review-eval.py", staging / "review-eval.py")
+        shutil.copyfile(ROOT / "docs/review-operations.md", staging / "operations.md")
         (staging / "docker-compose.version.txt").write_text(
             "Docker Compose v2.24.7 for Linux x86_64\n"
             "https://github.com/docker/compose/releases/tag/v2.24.7\n"
@@ -39,6 +43,7 @@ def bundle(dest, compose, license_file):
         config = yaml.safe_load((ROOT / "compose.yaml").read_text())
         services = config["services"]
         services.pop("agent-worker")
+        services.pop("scanner-worker")
         for name in BACKEND_SERVICES:
             service = services[name]
             service["image"] = "${REVIEW_BACKEND_IMAGE:-ai-security-audit-backend:offline-42b1d76f3038}"
@@ -76,7 +81,7 @@ def bundle(dest, compose, license_file):
         for name in BRIDGE_FILES:
             shutil.copyfile(ROOT / "backend/sn0w1e_runtime" / name, staging / "backend/sn0w1e_runtime" / name)
         shutil.copyfile(ROOT / "frontend/nginx.conf", staging / "frontend/nginx.conf")
-        shutil.copyfile(ROOT / "docs/codeagent-web-review.md", staging / "README.md")
+        (staging / "README.md").write_text((ROOT / "docs/codeagent-web-review.md").read_text().replace("review-operations.md", "operations.md"))
         shutil.copyfile(ROOT / ".env.example", staging / ".env.example")
         for path in staging.rglob("*"):
             path.chmod(0o755 if path.is_dir() else 0o644)

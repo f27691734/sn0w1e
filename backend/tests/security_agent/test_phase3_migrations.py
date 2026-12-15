@@ -103,7 +103,7 @@ def test_upgrade_preserves_both_upstream_stages_and_runs_phase3_and_protects_dow
         migrate("check")
         assert previous() == before and set(inspect(engine).get_table_names()) == names | {
             "code_review_jobs", "code_review_decisions", "code_review_modules",
-            "code_review_files", "code_review_units", "code_review_findings"
+            "code_review_files", "code_review_units", "code_review_findings", "code_review_calls"
         }
         factory = sessionmaker(engine, expire_on_commit=False)
         with factory.begin() as session:

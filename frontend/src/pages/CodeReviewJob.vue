@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { access, errorMessage, get, post, projectReport } from '../api'
-import { coverageStates, outcomes, stages, states, type Control, type JobDetail, type PlannedModule, type ReviewFile, type ReviewedControl, type ReviewPage } from '../code-review-api'
+import ProjectReport from './ProjectReport.vue'
+import ReviewRuntime from './ReviewRuntime.vue'
+import { explain, coverageStates, outcomes, stages, states, type Control, type JobDetail, type PlannedModule, type ReviewFile, type ReviewPage } from '../code-review-api'
 
 const route = useRoute()
 const job = ref<JobDetail>()
@@ -13,12 +15,9 @@ const acknowledged = ref(false)
 const architecture = ref('')
 const notes = ref<Record<string, string>>({})
 const vectors = ref<Record<string, string>>({})
-const code = ref<Record<string, Record<string, string>>>({})
 const draft = ref<Control[]>([])
-const findingPage = ref<ReviewPage<ReviewedControl>>({ items: [], has_more: false })
 const filePage = ref<ReviewPage<ReviewFile>>({ items: [], has_more: false })
 const modulePage = ref<ReviewPage<PlannedModule>>({ items: [], has_more: false })
-const findingOffset = ref(0)
 const fileOffset = ref(0)
 const moduleOffset = ref(0)
 const fileFilter = ref('')
@@ -36,16 +35,10 @@ const isProject = computed(() => job.value?.mode === 'project')
 const editable = computed(() => access.role !== 'reader')
 const canReview = computed(() => !access.enabled || access.review)
 const rank = ['deviation', 'uncertain', 'unavailable', 'conforms', 'simulated']
-const rows = computed(() => [...(isProject.value ? findingPage.value.items : job.value?.controls || [])].sort((a, b) =>
+const rows = computed(() => [...(job.value?.controls || [])].sort((a, b) =>
   rank.indexOf(a.disposition) - rank.indexOf(b.disposition)))
 function addControl() {
   draft.value.push({ id: 'C-' + nextId++, title: '', rule: '', requirement: '', scope: [{ path: '', start: 1, end: 1 }] })
-}
-async function loadFindings(delta = 0) {
-  const url = endpoint()
-  const offset = Math.max(0, findingOffset.value + delta)
-  const data = await get<ReviewPage<ReviewedControl>>(url + '/findings', { offset })
-  if (url === endpoint()) { findingOffset.value = offset; findingPage.value = data }
 }
 async function loadCoverage(delta = 0) {
   const url = endpoint()
@@ -73,7 +66,6 @@ async function refresh() {
     const changed = latest.updated !== job.value?.updated || latest.status !== job.value?.status
     job.value = latest
     if (changed && isProject.value) {
-      if (completed.value) await loadFindings()
       if (showCoverage.value) await loadCoverage()
       if (showModules.value) await loadModules()
     }
@@ -85,17 +77,13 @@ async function action(suffix: string, payload: unknown = {}) {
   busy.value = true
   error.value = ''
   try {
-    await post(endpoint() + suffix, payload)
-    await refresh()
-    if (isProject.value && suffix.endsWith('/reviews')) await loadFindings()
+    const target = endpoint()
+    await post(target + suffix, payload)
+    while (inFlight.value && target === endpoint()) await new Promise(resolve=>setTimeout(resolve,50))
+    if (target === endpoint()) await refresh()
   }
   catch (e) { error.value = errorMessage(e) }
   finally { busy.value = false }
-}
-async function showEvidence(id: string) {
-  try {
-    code.value[id] = await get<Record<string, string>>(endpoint() + '/findings/' + id + '/evidence')
-  } catch (e) { error.value = errorMessage(e) }
 }
 function decide(id: string, verdict: string) {
   const vector = vectors.value[id]
@@ -127,14 +115,15 @@ let timer: ReturnType<typeof setInterval>
 onMounted(() => {
   void refresh()
   get<{id: string; description: string}[]>('/code-review/rules').then(value => { rules.value = value }).catch(() => {})
-  timer = setInterval(() => { void refresh() }, 2500)
+  timer = setInterval(() => {
+    if (!job.value || ['queued','running','awaiting_scope'].includes(job.value.status)) void refresh()
+  }, 2500)
 })
 onUnmounted(() => clearInterval(timer))
 watch(() => route.params.id, () => {
   job.value = undefined
   error.value = ''
-  findingOffset.value = fileOffset.value = moduleOffset.value = 0
-  findingPage.value = { items: [], has_more: false }
+  fileOffset.value = moduleOffset.value = 0
   filePage.value = { items: [], has_more: false }
   modulePage.value = { items: [], has_more: false }
   notes.value = {}
@@ -155,12 +144,14 @@ addControl()
       <nav class="review-stages" aria-label="审阅阶段">
         <span v-for="step in job.stages" :key="step" :class="{ active: job.stage === step }">{{ stages[step] }}</span>
       </nav>
-      <p v-if="job.inventory">{{ job.inventory.file_count }} 个 ZIP 文件 · {{ job.receipts }} 份已入账模型回执</p>
-      <p v-if="job.error" role="alert">执行异常 {{ job.error }}</p>
+      <p v-if="job.inventory">{{ job.inventory.file_count }} 个归档内文件 · {{ job.receipts }} 份已入账模型回执</p>
+      <p v-if="job.error" role="alert">执行异常 {{ explain(job.error) }}</p>
       <el-button v-if="editable && ['awaiting_scope', 'queued', 'running'].includes(job.status)" :disabled="busy" @click="action('/cancel')">取消任务</el-button>
       <el-button v-if="editable && ['cancelled', 'failed', 'interrupted'].includes(job.status)" :disabled="busy" @click="action('/resume')">从检查点恢复</el-button>
     </section>
 
+    <ReviewRuntime :key="job.id" :job="job" :busy="busy" @recover="action"/>
+    <ProjectReport v-if="isProject && (completed || ['challenge','reflection','report'].includes(job.stage))" :key="'report-'+job.id" :job="job" @download="exportJson"/>
     <section v-if="job.status === 'awaiting_scope' && editable" class="panel workflow-panel">
       <h2>指定审阅范围</h2>
       <p>填写要复核的既有问题或控制要求。路径相对 ZIP 根目录，行号包含起止行。</p>
@@ -245,18 +236,16 @@ addControl()
         <el-table-column prop="rule" label="条款" min-width="130"/>
         <el-table-column prop="planned" label="已计划" min-width="85"/>
         <el-table-column prop="checked" label="已判读" min-width="85"/>
-        <el-table-column prop="gaps" label="有缺口" min-width="85"/>
+        <el-table-column prop="gaps" label="条款缺口" min-width="85"/>
+        <el-table-column prop="shared_gaps" label="共用缺口" min-width="92"/>
+        <el-table-column prop="unchecked" label="未判读" min-width="84"/>
         <el-table-column label="明确偏差" min-width="90"><template #default="{ row }">{{ row.deviations || 0 }}</template></el-table-column>
         <el-table-column label="待核实" min-width="85"><template #default="{ row }">{{ row.uncertain || 0 }}</template></el-table-column>
       </el-table>
     </section>
-    <section id="report" class="panel workflow-panel" v-if="rows.length || (isProject && completed)">
+    <section id="report" class="panel workflow-panel" v-if="!isProject && rows.length">
       <div class="report-head"><h2>审阅报告</h2><el-button :disabled="isProject && !completed" @click="exportJson">导出 JSON</el-button></div>
       <p>{{ isProject ? '请结合覆盖清单、证据及复核意见做人工裁决。' : '覆盖范围以指定片段为准。' }}</p>
-      <nav v-if="isProject && rows.length" aria-label="审阅发现目录">
-        <ul><li v-for="row in rows" :key="row.id"><a :href="'#finding-' + row.id">{{ row.title }}</a></li></ul>
-      </nav>
-      <p v-if="isProject && !rows.length">当前没有列出的偏差或待核实项。</p>
       <div class="report-row" v-for="row of rows" :key="row.id">
         <h3>{{ row.title }} <el-tag>{{ outcomes[row.disposition] }}</el-tag></h3>
         <p><strong>{{ row.rule }}</strong> · {{ row.requirement }}</p>
@@ -267,8 +256,6 @@ addControl()
           <summary>依据、复核与证据</summary>
           <p>{{ row.assessment.limitation }}</p>
           <p v-if="row.challenge">{{ row.challenge.counterpoint }}</p>
-          <el-button v-if="isProject && row.evidence && !code[row.id]" @click="showEvidence(row.id)">加载引用源码</el-button>
-          <ul><li v-for="(item, ref) of row.evidence" :key="ref"><code>{{ item.path }}:{{ item.line }}</code> · {{ ref }}<pre v-if="code[row.id]?.[ref]">{{ code[row.id][ref] }}</pre></li></ul>
         </details>
         <details v-if="row.history.length">
           <summary>{{ outcomes[row.history.at(-1)!.verdict] }} · 查看审核记录</summary>
@@ -276,14 +263,9 @@ addControl()
         </details>
         <div v-if="completed && canReview && !job.simulation && ['deviation','uncertain'].includes(row.disposition)" class="review-actions">
           <label class="task-field">审核备注 <input v-model.trim="notes[row.id]" maxlength="480"></label>
-          <label v-if="isProject" class="task-field">CVSS 3.1 基础向量（确认时选填） <input v-model.trim="vectors[row.id]" maxlength="100"></label>
           <el-button v-for="verdict of ['confirmed','false_positive','needs_info','pending']" :key="verdict" :disabled="busy || !notes[row.id]" @click="decide(row.id, verdict)">{{ outcomes[verdict] }}</el-button>
         </div>
       </div>
-      <template v-if="isProject">
-        <el-button :disabled="!findingOffset" @click="loadFindings(-50).catch(e => error = errorMessage(e))">上一页</el-button>
-        <el-button :disabled="!findingPage.has_more" @click="loadFindings(50).catch(e => error = errorMessage(e))">下一页</el-button>
-      </template>
     </section>
   </template>
   <el-skeleton v-else-if="!error" :rows="4" animated/>

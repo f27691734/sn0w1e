@@ -43,7 +43,7 @@ else:
 policy = [{"name": "review-admin", "sha256": hashlib.sha256(token.encode()).hexdigest(),
            "role": "admin", "trace": False, "review": True}]
 values = {
-    "COMPOSE_PROJECT_NAME": "sn0w1e-web-review",
+    "COMPOSE_PROJECT_NAME": "sn0w1e-review-" + secrets.token_hex(4),
     "POSTGRES_PASSWORD": secrets.token_hex(32),
     "AUDIT_CODEAGENT_KEY": secrets.token_hex(32),
     "AUDIT_CODEAGENT_IMAGE": image,
@@ -53,6 +53,12 @@ values = {
     "AUDIT_LEGACY_EXECUTION": "false",
     "AUDIT_ACCESS_POLICY": "'" + json.dumps(policy, separators=(",", ":")) + "'",
 }
+for name in ("REVIEW_BACKEND_IMAGE", "REVIEW_FRONTEND_IMAGE", "REVIEW_POSTGRES_IMAGE", "REVIEW_REDIS_IMAGE"):
+    tag = os.getenv(name)
+    if tag:
+        if any(c in tag for c in "\r\n '$"):
+            raise SystemExit("镜像标签无效")
+        values[name] = tag
 with Path(".env").open("x") as dst:
     for k, v in values.items():
         dst.write(f"{k}={v}\n")

@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.code_review.archive import ReviewError, inspect
 from app.code_review.gateway import CodeAgent, parse
-from app.code_review.models import Decision, ProjectFile, ProjectFinding, ProjectModule, ProjectUnit, ReviewJob
+from app.code_review.models import Decision, ReviewCall, ProjectFile, ProjectFinding, ProjectModule, ProjectUnit, ReviewJob
 from app.code_review.workflow import claim_unit, run_once
 from app.db import get_session
 from app.main import app
@@ -56,7 +56,7 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.delenv("AUDIT_ACCESS_POLICY", raising=False)
     monkeypatch.delenv("AUDIT_LEGACY_EXECUTION", raising=False)
     engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
-    ReviewJob.metadata.create_all(engine, tables=[m.__table__ for m in (ReviewJob, Decision, ProjectModule, ProjectFile, ProjectUnit, ProjectFinding)])
+    ReviewJob.metadata.create_all(engine, tables=[m.__table__ for m in (ReviewJob, Decision, ReviewCall, ProjectModule, ProjectFile, ProjectUnit, ProjectFinding)])
     factory = sessionmaker(engine, expire_on_commit=False)
     storage = LocalStorage(tmp_path / "archives")
 

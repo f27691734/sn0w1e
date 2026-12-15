@@ -9,7 +9,7 @@
 | 要做的事 | 入口 |
 | --- | --- |
 | 找到正确版本、判断当前进度 | [交接记录](docs/project-status.md) |
-| 安装、保留数据升级或检查服务 | [内网部署手册](docs/codeagent-web-review.md) |
+| 全新安装与启动验收 | [内网部署手册](docs/codeagent-web-review.md) |
 | 看调用链、数据表和阶段输入输出 | [CodeAgent Web 架构](docs/architecture.md) |
 | 了解版本沿革和调研证据 | [决策记录与研究进展](docs/runtime-roadmap.md) |
 | 接手下一轮开发 | [问题清单、优先级与验收条件](docs/implementation-plan.md) |
@@ -17,7 +17,7 @@
 
 ## 当前测试版本
 
-- 源码基线为 `22c541288b80`，对应 [project-review-22c541288b80](https://github.com/f27691734/sn0w1e/releases/tag/project-review-22c541288b80)。核对离线包根目录的 `revision.txt`。同名 ZIP 可能对应其他版本。
+- 本轮面向新建项目，使用独立 Compose、专用 CodeAgent 和新数据目录。见 [新版本验收记录](docs/review-delivery.md)。此前试跑的源码基线为 `22c541288b80`，对应 [project-review-22c541288b80](https://github.com/f27691734/sn0w1e/releases/tag/project-review-22c541288b80)。核对离线包根目录的 `revision.txt`。同名 ZIP 可能对应其他版本。
 - 在新建页面选择**自动规划**。需要单独复核已有要求时才选指定片段模式。真实模式需要授权和可用的 CodeAgent 登录状态。模拟模式仅验证流程。
 - 任务使用 `/api/v1/code-review`、PostgreSQL、`review-worker` 和独立的 `codeagent` 容器。没有前置静态扫描或静态回退，不执行上传项目，不做动态验证、PoC 或自动利用。
 - 报告包括在线审阅、规范合规统计和 JSON。完成状态描述处理进度。覆盖缺口、待核实结论和人工裁决分别记录。

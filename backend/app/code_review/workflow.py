@@ -13,7 +13,7 @@ from ..storage import get_storage
 from .archive import ReviewError, inspect, metadata, spans, verified_open
 from .contracts import Scope
 from .gateway import LEASE_SECONDS, CodeAgent, clause, versions
-from .models import ReviewJob
+from .models import ReviewCall, ReviewJob
 from .project import run_project_unit
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,9 @@ def now():
 def claim_unit(factory):
     with factory.begin() as db:
         # No automatic replay after a process crash. Other jobs remain runnable.
+        expired = select(ReviewJob.id).where(ReviewJob.status == "running", ReviewJob.lease_until <= now())
+        db.execute(update(ReviewCall).where(ReviewCall.job_id.in_(expired), ReviewCall.status == "running")
+                   .values(status="interrupted", error="receipt_lost"))
         db.execute(update(ReviewJob).where(ReviewJob.status == "running", ReviewJob.lease_until <= now())
                    .values(status="interrupted", claim=None, lease_until=0, updated=now(), error="receipt_lost"))
         job = db.scalar(select(ReviewJob).where(ReviewJob.status == "queued")
@@ -88,12 +91,14 @@ def work_unit(job, storage, gateway):
         nonlocal receipt_count
         if job.simulation:
             return MOCK[name]
+        if hasattr(gateway, "unit"):
+            gateway.unit = control.id if stage in {"assess", "challenge"} else None
         value, receipt_count = gateway.stage(name, data, refs)
         return value
 
     if stage == "profile":
         with verified_open(storage, job.archive_key, job.archive_hash) as archive:
-            state["inventory"] = metadata(inspect(archive))
+            state["inventory"] = metadata(inspect(archive, state.get("encoding", "cp437")))
         state["documents"][stage] = call(stage, state["inventory"])
         state["receipts"] += receipt_count
         return state, next_stage, "queued" if scope else "awaiting_scope"
@@ -116,7 +121,7 @@ def work_unit(job, storage, gateway):
                 break
             try:
                 with verified_open(storage, job.archive_key, job.archive_hash) as archive:
-                    evidence = spans(archive, inspect(archive), control)
+                    evidence = spans(archive, inspect(archive, state.get("encoding", "cp437")), control)
                 data = {"requirement": control.requirement, "guidance": clause(control.rule),
                         "lines": {k: v["text"] for k, v in evidence.items()}}
                 if stage == "challenge":
@@ -152,6 +157,8 @@ def run_once(factory=SessionLocal, storage=None, gateway=None):
     step = None
     storage = storage or get_storage()
     gateway = gateway or CodeAgent()
+    if isinstance(gateway, CodeAgent):
+        gateway.bind(factory, job)
     try:
         if job.checkpoint.get("mode") == "project":
             with factory() as db:
@@ -159,6 +166,12 @@ def run_once(factory=SessionLocal, storage=None, gateway=None):
             state, stage, status = step.state, step.stage, step.status
         else:
             state, stage, status = work_unit(job, storage, gateway)
+        if stage != job.stage or status in {"completed", "partial"}:
+            times = state.setdefault("stage_times", {})
+            entry = times.setdefault(job.stage, {})
+            entry["entered"] = state.get("stage_entered", job.created)
+            entry["completed"] = now()
+            state["stage_entered"] = now()
         error = None
     except Exception as exc:
         state, stage, status = job.checkpoint, job.stage, "failed"
@@ -171,6 +184,9 @@ def run_once(factory=SessionLocal, storage=None, gateway=None):
                                                   ReviewJob.status == "running")
                             .values(checkpoint=state, stage=stage, status=status, error=error, claim=None,
                                     lease_until=0, updated=now()))
+        if result.rowcount and not error and isinstance(gateway, CodeAgent) and gateway.committed:
+            db.execute(update(ReviewCall).where(ReviewCall.job_id == job.id, ReviewCall.status == "valid",
+                                               ReviewCall.id.in_(gateway.committed)).values(status="committed"))
         if result.rowcount and step is not None:
             step.apply(db)
     return True

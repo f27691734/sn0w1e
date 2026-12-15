@@ -10,6 +10,7 @@ const archive = ref<File>()
 const mode = ref<'model'|'simulation'>('model')
 const busy = ref(false)
 const reviewMode = ref<'project' | 'targeted'>('project')
+const encoding = ref('auto')
 const authorized = ref(false)
 const architecture = ref('')
 const error = ref('')
@@ -50,6 +51,7 @@ async function submit() {
   }
   const body = new FormData()
   body.set('archive', file)
+  body.set('encoding', encoding.value)
   body.set('project', projectName.value.trim())
   body.set('simulation', String(mode.value === 'simulation'))
   body.set('mode', reviewMode.value)
@@ -90,6 +92,11 @@ async function submit() {
         </button>
         <button v-if="archive" type="button" class="icon-btn remove" aria-label="移除文件" @click="archive=undefined"><X/></button>
       </div>
+      <label for="encoding">ZIP 文件名编码</label>
+      <el-select id="encoding" v-model="encoding" aria-label="ZIP 文件名编码">
+        <el-option value="auto" label="自动识别（有歧义时提示）"/><el-option value="gb18030" label="GB18030 / GBK · 中文 Windows"/>
+        <el-option value="utf-8" label="UTF-8"/><el-option value="cp437" label="CP437 · 旧版 ZIP"/>
+      </el-select>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
       <h2 class="divided">审阅设置</h2>
       <div class="settings">
