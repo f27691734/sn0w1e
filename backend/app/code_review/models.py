@@ -32,4 +32,52 @@ class Decision(Base):
     reviewer: Mapped[str] = mapped_column(String(48))
     verdict: Mapped[str] = mapped_column(String(24))
     note: Mapped[str] = mapped_column(Text)
+    rating: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     created: Mapped[int] = mapped_column(Integer)
+
+
+class ProjectModule(Base):
+    __tablename__ = "code_review_modules"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("code_review_jobs.id"), index=True)
+    label: Mapped[str] = mapped_column(String(512))
+    profile: Mapped[dict] = mapped_column(JSON)
+    plan: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ProjectFile(Base):
+    __tablename__ = "code_review_files"
+    __table_args__ = (Index("ix_review_files_status", "job_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("code_review_jobs.id"), index=True)
+    module_id: Mapped[str] = mapped_column(ForeignKey("code_review_modules.id"), index=True)
+    path: Mapped[str] = mapped_column(String(512))
+    status: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str | None] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    language: Mapped[str | None] = mapped_column(String(32))
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    lines: Mapped[int | None] = mapped_column(Integer)
+
+
+class ProjectUnit(Base):
+    __tablename__ = "code_review_units"
+    __table_args__ = (Index("ix_review_units_status", "job_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("code_review_jobs.id"), index=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("code_review_files.id"), index=True)
+    start: Mapped[int] = mapped_column(Integer)
+    end: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str | None] = mapped_column(String(80))
+    assessment: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    challenge: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ProjectFinding(Base):
+    __tablename__ = "code_review_findings"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("code_review_jobs.id"), index=True)
+    unit_id: Mapped[str] = mapped_column(ForeignKey("code_review_units.id"), index=True)
+    disposition: Mapped[str] = mapped_column(String(24))
+    result: Mapped[dict] = mapped_column(JSON)

@@ -168,3 +168,8 @@ export async function downloadReport(path:string) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
+
+export async function projectReport(jobId: string): Promise<Blob> {
+  return (await client.get<Blob>('/code-review/jobs/' + encodeURIComponent(jobId) + '/report',
+    { responseType: 'blob' })).data
+}

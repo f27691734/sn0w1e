@@ -16,7 +16,7 @@ import probe
 from protocol import Failure, decode
 
 MAX_REQUEST = 128_000
-CALL_SECONDS = 270
+CALL_SECONDS = 600
 ROOT = Path("/tmp")
 INSTALL = Path("/home/runner/codeagentcli")
 KEY = os.environ.get("AUDIT_CODEAGENT_KEY", "")
@@ -24,7 +24,7 @@ LOCK = threading.Lock()
 
 
 class Deadline:
-    idle = 240
+    idle = 480
 
     def __init__(self):
         self.end = time.monotonic() + CALL_SECONDS

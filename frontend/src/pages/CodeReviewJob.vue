@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { access, errorMessage, get, post } from '../api'
-import { outcomes, stages, states, type Control, type JobDetail } from '../code-review-api'
+import { access, errorMessage, get, post, projectReport } from '../api'
+import { coverageStates, outcomes, stages, states, type Control, type JobDetail, type PlannedModule, type ReviewFile, type ReviewedControl, type ReviewPage } from '../code-review-api'
 
 const route = useRoute()
 const job = ref<JobDetail>()
@@ -12,22 +12,56 @@ const inFlight = ref(false)
 const acknowledged = ref(false)
 const architecture = ref('')
 const notes = ref<Record<string, string>>({})
+const vectors = ref<Record<string, string>>({})
+const code = ref<Record<string, Record<string, string>>>({})
 const draft = ref<Control[]>([])
+const findingPage = ref<ReviewPage<ReviewedControl>>({ items: [], has_more: false })
+const filePage = ref<ReviewPage<ReviewFile>>({ items: [], has_more: false })
+const modulePage = ref<ReviewPage<PlannedModule>>({ items: [], has_more: false })
+const findingOffset = ref(0)
+const fileOffset = ref(0)
+const moduleOffset = ref(0)
+const fileFilter = ref('')
+const showCoverage = ref(false)
+const showModules = ref(false)
 const rules = ref<{id: string; description: string}[]>([])
 let nextId = 1
 const endpoint = () => '/code-review/jobs/' + route.params.id
 const sections: Record<string, string> = {
   summary: '概况', unknowns: '未知项', boundaries: '信任边界', assumptions: '假设',
-  notes: '审阅安排', gaps: '补证项', themes: '复核重点',
+  notes: '审阅安排', gaps: '补证项', themes: '复核重点', planned_modules: '已规划模块',
 }
 const completed = computed(() => ['completed', 'partial'].includes(job.value?.status || ''))
+const isProject = computed(() => job.value?.mode === 'project')
 const editable = computed(() => access.role !== 'reader')
 const canReview = computed(() => !access.enabled || access.review)
 const rank = ['deviation', 'uncertain', 'unavailable', 'conforms', 'simulated']
-const rows = computed(() => [...(job.value?.controls || [])].sort((a, b) =>
+const rows = computed(() => [...(isProject.value ? findingPage.value.items : job.value?.controls || [])].sort((a, b) =>
   rank.indexOf(a.disposition) - rank.indexOf(b.disposition)))
 function addControl() {
   draft.value.push({ id: 'C-' + nextId++, title: '', rule: '', requirement: '', scope: [{ path: '', start: 1, end: 1 }] })
+}
+async function loadFindings(delta = 0) {
+  const url = endpoint()
+  const offset = Math.max(0, findingOffset.value + delta)
+  const data = await get<ReviewPage<ReviewedControl>>(url + '/findings', { offset })
+  if (url === endpoint()) { findingOffset.value = offset; findingPage.value = data }
+}
+async function loadCoverage(delta = 0) {
+  const url = endpoint()
+  const offset = Math.max(0, fileOffset.value + delta)
+  try {
+    const data = await get<ReviewPage<ReviewFile>>(url + '/coverage', { offset, status: fileFilter.value || undefined })
+    if (url === endpoint()) { fileOffset.value = offset; filePage.value = data }
+  } catch (e) { error.value = errorMessage(e) }
+}
+async function loadModules(delta = 0) {
+  const url = endpoint()
+  const offset = Math.max(0, moduleOffset.value + delta)
+  try {
+    const data = await get<ReviewPage<PlannedModule>>(url + '/modules', { offset })
+    if (url === endpoint()) { moduleOffset.value = offset; modulePage.value = data }
+  } catch (e) { error.value = errorMessage(e) }
 }
 async function refresh() {
   if (inFlight.value) return
@@ -35,7 +69,14 @@ async function refresh() {
   inFlight.value = true
   try {
     const latest = await get<JobDetail>(url)
-    if (url === endpoint()) job.value = latest
+    if (url !== endpoint()) return
+    const changed = latest.updated !== job.value?.updated || latest.status !== job.value?.status
+    job.value = latest
+    if (changed && isProject.value) {
+      if (completed.value) await loadFindings()
+      if (showCoverage.value) await loadCoverage()
+      if (showModules.value) await loadModules()
+    }
   } catch (e) { if (url === endpoint()) error.value = errorMessage(e) }
   finally { inFlight.value = false }
 }
@@ -43,9 +84,24 @@ async function action(suffix: string, payload: unknown = {}) {
   if (busy.value) return
   busy.value = true
   error.value = ''
-  try { await post(endpoint() + suffix, payload); await refresh() }
+  try {
+    await post(endpoint() + suffix, payload)
+    await refresh()
+    if (isProject.value && suffix.endsWith('/reviews')) await loadFindings()
+  }
   catch (e) { error.value = errorMessage(e) }
   finally { busy.value = false }
+}
+async function showEvidence(id: string) {
+  try {
+    code.value[id] = await get<Record<string, string>>(endpoint() + '/findings/' + id + '/evidence')
+  } catch (e) { error.value = errorMessage(e) }
+}
+function decide(id: string, verdict: string) {
+  const vector = vectors.value[id]
+  return action('/controls/' + id + '/reviews', {
+    verdict, note: notes.value[id], ...(verdict === 'confirmed' && vector ? { cvss_vector: vector } : {}),
+  })
 }
 function sendScope() {
   if (!acknowledged.value || !draft.value.length) return
@@ -54,13 +110,18 @@ function sendScope() {
     controls: draft.value.map(c => ({ ...c, rule: c.rule.trim().toUpperCase() })),
   })
 }
-function exportJson() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(job.value, null, 2)], { type: 'application/json' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'code-review-' + job.value?.id + '.json'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+async function exportJson() {
+  try {
+    const blob = isProject.value && job.value
+      ? await projectReport(job.value.id)
+      : new Blob([JSON.stringify(job.value, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'code-review-' + job.value?.id + '.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (e) { error.value = errorMessage(e) }
 }
 let timer: ReturnType<typeof setInterval>
 onMounted(() => {
@@ -69,7 +130,17 @@ onMounted(() => {
   timer = setInterval(() => { void refresh() }, 2500)
 })
 onUnmounted(() => clearInterval(timer))
-watch(() => route.params.id, () => { job.value = undefined; error.value = ''; void refresh() })
+watch(() => route.params.id, () => {
+  job.value = undefined
+  error.value = ''
+  findingOffset.value = fileOffset.value = moduleOffset.value = 0
+  findingPage.value = { items: [], has_more: false }
+  filePage.value = { items: [], has_more: false }
+  modulePage.value = { items: [], has_more: false }
+  notes.value = {}
+  showCoverage.value = showModules.value = false
+  void refresh()
+})
 addControl()
 </script>
 
@@ -125,7 +196,7 @@ addControl()
       <details v-for="(doc, step) of job.documents" :key="step">
         <summary>{{ stages[step] }}</summary>
         <template v-for="(value, key) of doc" :key="key">
-          <div v-if="value.length">
+          <div v-if="(Array.isArray(value) && value.length) || typeof value === 'number' || typeof value === 'string'">
             <b>{{ sections[key] || key }}</b>
             <ul v-if="Array.isArray(value)"><li v-for="(entry, idx) of value" :key="idx">{{ entry }}</li></ul>
             <p v-else>{{ value }}</p>
@@ -134,9 +205,58 @@ addControl()
       </details>
     </section>
 
-    <section class="panel workflow-panel" v-if="rows.length">
-      <div class="report-head"><h2>审阅报告</h2><el-button @click="exportJson">导出 JSON</el-button></div>
-      <p>覆盖范围以指定片段为准。运行影响和最终漏洞结论由人工确认。</p>
+    <section id="coverage" class="panel workflow-panel" v-if="isProject && job.coverage">
+      <h2>覆盖与任务计划</h2>
+      <p>{{ job.coverage.total_files }} 个文件。含全部分段的判读及适用复核后才记为已审阅。</p>
+      <p class="review-stages">
+        <span v-for="(count, status) of job.coverage.files" :key="status">
+          {{ coverageStates[status] }} {{ count }} · {{ Math.round((job.coverage.bytes[status] || 0) / 1024) }} KiB
+        </span>
+      </p>
+      <el-button @click="showCoverage = !showCoverage; showCoverage && loadCoverage()">文件覆盖清单</el-button>
+      <el-button @click="showModules = !showModules; showModules && loadModules()">模块审阅计划</el-button>
+      <div v-if="showCoverage">
+        <label>状态 <select v-model="fileFilter" @change="fileOffset = 0; loadCoverage()">
+          <option value="">全部</option><option v-for="(name, key) of coverageStates" :key="key" :value="key">{{ name }}</option>
+        </select></label>
+        <el-table :data="filePage.items">
+          <el-table-column prop="path" label="文件" min-width="220"/>
+          <el-table-column label="状态" min-width="100"><template #default="{ row }">{{ coverageStates[row.status] }}</template></el-table-column>
+          <el-table-column prop="reason" label="处理说明" min-width="150"/>
+        </el-table>
+        <el-button :disabled="!fileOffset" @click="loadCoverage(-50)">上一页</el-button>
+        <el-button :disabled="!filePage.has_more" @click="loadCoverage(50)">下一页</el-button>
+      </div>
+      <div v-if="showModules">
+        <details v-for="item of modulePage.items" :key="item.id">
+          <summary>{{ item.label }} · {{ item.profile.files }} 文件</summary>
+          <template v-if="item.plan"><p>{{ item.plan.reason }}</p><p>{{ item.plan.rules.join('、') }}</p></template>
+          <p v-else>等待规划</p>
+        </details>
+        <el-button :disabled="!moduleOffset" @click="loadModules(-50)">上一页</el-button>
+        <el-button :disabled="!modulePage.has_more" @click="loadModules(50)">下一页</el-button>
+      </div>
+    </section>
+
+    <section id="compliance" class="panel workflow-panel" v-if="isProject && job.compliance">
+      <h2>安全规范合规报告</h2>
+      <p>统计单位为工作项。已判读条款仍可能存在待补证或受阻项。</p>
+      <el-table :data="Object.entries(job.compliance).map(([rule, result]) => ({rule, ...result}))" empty-text="没有可统计的条款工作项">
+        <el-table-column prop="rule" label="条款" min-width="130"/>
+        <el-table-column prop="planned" label="已计划" min-width="85"/>
+        <el-table-column prop="checked" label="已判读" min-width="85"/>
+        <el-table-column prop="gaps" label="有缺口" min-width="85"/>
+        <el-table-column label="明确偏差" min-width="90"><template #default="{ row }">{{ row.deviations || 0 }}</template></el-table-column>
+        <el-table-column label="待核实" min-width="85"><template #default="{ row }">{{ row.uncertain || 0 }}</template></el-table-column>
+      </el-table>
+    </section>
+    <section id="report" class="panel workflow-panel" v-if="rows.length || (isProject && completed)">
+      <div class="report-head"><h2>审阅报告</h2><el-button :disabled="isProject && !completed" @click="exportJson">导出 JSON</el-button></div>
+      <p>{{ isProject ? '请结合覆盖清单、证据及复核意见做人工裁决。' : '覆盖范围以指定片段为准。' }}</p>
+      <nav v-if="isProject && rows.length" aria-label="审阅发现目录">
+        <ul><li v-for="row in rows" :key="row.id"><a :href="'#finding-' + row.id">{{ row.title }}</a></li></ul>
+      </nav>
+      <p v-if="isProject && !rows.length">当前没有列出的偏差或待核实项。</p>
       <div class="report-row" v-for="row of rows" :key="row.id">
         <h3>{{ row.title }} <el-tag>{{ outcomes[row.disposition] }}</el-tag></h3>
         <p><strong>{{ row.rule }}</strong> · {{ row.requirement }}</p>
@@ -147,17 +267,23 @@ addControl()
           <summary>依据、复核与证据</summary>
           <p>{{ row.assessment.limitation }}</p>
           <p v-if="row.challenge">{{ row.challenge.counterpoint }}</p>
-          <ul><li v-for="(item, ref) of row.evidence" :key="ref"><code>{{ item.path }}:{{ item.line }}</code> · {{ ref }}</li></ul>
+          <el-button v-if="isProject && row.evidence && !code[row.id]" @click="showEvidence(row.id)">加载引用源码</el-button>
+          <ul><li v-for="(item, ref) of row.evidence" :key="ref"><code>{{ item.path }}:{{ item.line }}</code> · {{ ref }}<pre v-if="code[row.id]?.[ref]">{{ code[row.id][ref] }}</pre></li></ul>
         </details>
         <details v-if="row.history.length">
           <summary>{{ outcomes[row.history.at(-1)!.verdict] }} · 查看审核记录</summary>
-          <p v-for="(item, idx) of row.history" :key="idx">{{ item.reviewer }} · {{ outcomes[item.verdict] }} · {{ item.note }}</p>
+          <p v-for="(item, idx) of row.history" :key="idx">{{ item.reviewer }} · {{ outcomes[item.verdict] }} · {{ item.note }}<small v-if="item.rating"> · CVSS {{ item.rating.score }} · {{ item.rating.vector }}</small></p>
         </details>
         <div v-if="completed && canReview && !job.simulation && ['deviation','uncertain'].includes(row.disposition)" class="review-actions">
           <label class="task-field">审核备注 <input v-model.trim="notes[row.id]" maxlength="480"></label>
-          <el-button v-for="verdict of ['confirmed','false_positive','needs_info','pending']" :key="verdict" :disabled="busy || !notes[row.id]" @click="action('/controls/' + row.id + '/reviews', { verdict, note: notes[row.id] })">{{ outcomes[verdict] }}</el-button>
+          <label v-if="isProject" class="task-field">CVSS 3.1 基础向量（确认时选填） <input v-model.trim="vectors[row.id]" maxlength="100"></label>
+          <el-button v-for="verdict of ['confirmed','false_positive','needs_info','pending']" :key="verdict" :disabled="busy || !notes[row.id]" @click="decide(row.id, verdict)">{{ outcomes[verdict] }}</el-button>
         </div>
       </div>
+      <template v-if="isProject">
+        <el-button :disabled="!findingOffset" @click="loadFindings(-50).catch(e => error = errorMessage(e))">上一页</el-button>
+        <el-button :disabled="!findingPage.has_more" @click="loadFindings(50).catch(e => error = errorMessage(e))">下一页</el-button>
+      </template>
     </section>
   </template>
   <el-skeleton v-else-if="!error" :rows="4" animated/>
@@ -176,6 +302,7 @@ fieldset{border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:
 .spans{grid-template-columns:minmax(120px,3fr) repeat(2,minmax(64px,1fr)) auto;align-items:end;margin-top:8px}
 .report-row{border-top:1px solid var(--border);padding-block:12px}
 details{padding-block:7px}
+.report-row pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
 summary{cursor:pointer}
 @media(max-width:660px){.spans,.review-grid{grid-template-columns:1fr}}
 </style>

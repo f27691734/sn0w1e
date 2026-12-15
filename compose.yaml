@@ -219,7 +219,7 @@ services:
     image: ${AUDIT_CODEAGENT_IMAGE:-sn0w1e/agent-base:py312-ca1.2615.02.05-r1}
     init: true
     user: '10001:10001'
-    read_only: true
+    read_only: ${AUDIT_CODEAGENT_READ_ONLY:-false}
     entrypoint: [python3, -B, -u, /opt/review/web_bridge.py]
     environment:
       AUDIT_CODEAGENT_KEY: ${AUDIT_CODEAGENT_KEY:-}

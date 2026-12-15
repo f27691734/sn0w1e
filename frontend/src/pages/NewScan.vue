@@ -9,14 +9,17 @@ const projectName = ref('')
 const archive = ref<File>()
 const mode = ref<'model'|'simulation'>('model')
 const busy = ref(false)
+const reviewMode = ref<'project' | 'targeted'>('project')
+const authorized = ref(false)
+const architecture = ref('')
 const error = ref('')
 
 const dragging=ref(false)
 const input=ref<HTMLInputElement>()
 const stages=[
   { title:'项目画像', desc:'读取 ZIP 文件清单与语言线索', icon:ScanSearch },
-  { title:'范围与计划', desc:'指定要复核的控制要求和代码范围', icon:Network },
-  { title:'CodeAgent 审阅', desc:'复核指定要求，生成报告并交由人工确认', icon:CodeXml }
+  { title:'范围与计划', desc:'按模块和信任边界组织审阅任务', icon:Network },
+  { title:'CodeAgent 审阅', desc:'按任务核对源码，独立复核并生成报告', icon:CodeXml }
 ]
 const modes=[{id:'model',name:'AI 分析',icon:Sparkles},{id:'simulation',name:'模拟运行',icon:FlaskConical}] as const
 function choose(files:FileList|null){
@@ -49,6 +52,10 @@ async function submit() {
   body.set('archive', file)
   body.set('project', projectName.value.trim())
   body.set('simulation', String(mode.value === 'simulation'))
+  body.set('mode', reviewMode.value)
+  body.set('disclosures_authorized', String(authorized.value))
+  if (reviewMode.value === 'project') body.set('architecture', architecture.value.trim())
+  if (reviewMode.value === 'project' && mode.value === 'model' && !authorized.value) return
   busy.value = true
   try {
     const scan = await post<{id:string}>('/code-review/uploads', body)
@@ -87,7 +94,16 @@ async function submit() {
       <h2 class="divided">审阅设置</h2>
       <div class="settings">
         <div><label>执行模式</label><div class="segment"><button type="button" v-for="m in modes" :key="m.id" :class="{on:mode===m.id}" :aria-pressed="mode===m.id" @click="mode=m.id"><component :is="m.icon" :size="16"/> {{m.name}}</button></div></div>
+        <div><label>审阅范围来源</label><div class="segment">
+          <button type="button" :class="{on:reviewMode==='project'}" :aria-pressed="reviewMode==='project'" @click="reviewMode='project'">自动规划</button>
+          <button type="button" :class="{on:reviewMode==='targeted'}" :aria-pressed="reviewMode==='targeted'" @click="reviewMode='targeted'">指定片段复核</button>
+        </div></div>
       </div>
+      <template v-if="reviewMode === 'project'">
+        <label for="architecture">架构补充（选填）</label>
+        <el-input id="architecture" v-model="architecture" type="textarea" :rows="2" maxlength="480"/>
+        <el-checkbox v-if="mode === 'model'" v-model="authorized">已授权向企业模型提供本次审阅所需的源码</el-checkbox>
+      </template>
     </section>
     <aside class="panel preview">
       <div class="section-head"><h2>执行流程</h2><span class="badge" :class="{paused:mode==='simulation'}">{{mode==='model'?'真实模型':'模拟模式'}}</span></div>
@@ -96,7 +112,7 @@ async function submit() {
         <div><strong>{{step.title}}</strong><p>{{step.desc}}</p></div>
       </div>
       <div class="safety"><ShieldCheck :size="17"/>{{ mode==='model'?'使用已配置的企业 CodeAgent 服务。':'仅演示流程，模拟结果不代表真实审计结论。' }}</div>
-      <el-button native-type="submit" type="primary" :loading="busy" :disabled="busy||!projectName.trim()||!archive">
+      <el-button native-type="submit" type="primary" :loading="busy" :disabled="busy||!projectName.trim()||!archive||(reviewMode==='project'&&mode==='model'&&!authorized)">
         {{busy?'正在提交…':mode==='model'?'启动 AI 分析':'启动模拟运行'}} <ArrowRight v-if="!busy"/>
       </el-button>
     </aside>

@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.code_review.archive import ReviewError, inspect
 from app.code_review.gateway import CodeAgent, parse
-from app.code_review.models import Decision, ReviewJob
+from app.code_review.models import Decision, ProjectFile, ProjectFinding, ProjectModule, ProjectUnit, ReviewJob
 from app.code_review.workflow import claim_unit, run_once
 from app.db import get_session
 from app.main import app
@@ -56,7 +56,7 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.delenv("AUDIT_ACCESS_POLICY", raising=False)
     monkeypatch.delenv("AUDIT_LEGACY_EXECUTION", raising=False)
     engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
-    ReviewJob.metadata.create_all(engine, tables=[ReviewJob.__table__, Decision.__table__])
+    ReviewJob.metadata.create_all(engine, tables=[m.__table__ for m in (ReviewJob, Decision, ProjectModule, ProjectFile, ProjectUnit, ProjectFinding)])
     factory = sessionmaker(engine, expire_on_commit=False)
     storage = LocalStorage(tmp_path / "archives")
 
@@ -81,14 +81,14 @@ def archive(path="sample.py"):
 
 
 def upload(client, simulation=False, zip_data=None, headers=None):
-    resp = client.post(PATH + "/uploads", data={"project": "model-test", "simulation": str(simulation)},
+    resp = client.post(PATH + "/uploads", data={"project": "model-test", "mode": "targeted", "simulation": str(simulation)},
                        files={"archive": ("demo.zip", zip_data or archive())}, headers=headers)
     assert resp.status_code == 202, resp.text
     return PATH + "/jobs/" + resp.json()["data"]["id"]
 
 
 def drain(factory, storage, gateway):
-    for _ in range(40):
+    for _ in range(120):
         if not run_once(factory, storage, gateway):
             return
     pytest.fail("workflow did not converge")
@@ -222,7 +222,7 @@ def test_contract_repair_reuses_session(monkeypatch):
 def test_no_model_auth_or_static_fallback(environment, monkeypatch):
     client, _, _ = environment
     monkeypatch.delenv("AUDIT_CODEAGENT_KEY")
-    response = client.post(PATH + "/uploads", data={"project": "x"}, files={"archive": ("a.zip", archive())})
+    response = client.post(PATH + "/uploads", data={"project": "x", "mode": "targeted"}, files={"archive": ("a.zip", archive())})
     assert response.status_code == 503
 
 
@@ -296,3 +296,164 @@ def test_zip_rejects_null_truncation_and_symlinks():
         archive.writestr(link, "sample.py")
     with ZipFile(data) as archive, pytest.raises(ReviewError, match="zip_member_invalid"):
         inspect(archive)
+
+
+def project_upload(client, *, simulate=False, authorize=True):
+    data = io.BytesIO()
+    with ZipFile(data, "w") as zf:
+        zf.writestr("demo/web/server.py", "# 审阅样例\nlog.info(label)\n")
+        zf.writestr("demo/storage/store.py", "# 文档\n" * 121)
+        zf.writestr("demo/web/helpers.py", "def label(): return 'sample'\n")
+        zf.writestr("demo/pyproject.toml", "[project]\nname = 'synthetic'\n")
+        zf.writestr("demo/.env", "DRY_RUN_FIXTURE=NEVER_SEND_MARKER\n")
+    response = client.post(PATH + "/uploads", data={
+        "project": "multi-module", "simulation": str(simulate), "disclosures_authorized": str(authorize),
+    }, files={"archive": ("module.zip", data.getvalue())})
+    return response
+
+
+class ProjectModel:
+    def __init__(self, break_file=False):
+        self.calls = []
+        self.break_file = break_file
+
+    def stage(self, name, inputs, refs=None):
+        self.calls.append((name, inputs))
+        output = {
+            "project_profile": {"summary": "两个模块的项目", "unknowns": ["部署未知"]},
+            "project_boundaries": {"boundaries": ["日志交接"], "assumptions": [], "unknowns": []},
+            "project_reflection": {"themes": ["日志字段"], "gaps": []},
+        }.get(name)
+        if name == "project_plan":
+            output = {"notes": ["依项目画像分配"], "gaps": [], "modules": [
+                {"module_id": m["id"], "families": ["LOG"] if m["label"] == "web" else ["FS"],
+                 "priority": "high" if m["label"] == "web" else "normal",
+                 "reason": f"复核 {m['label']} 模块",
+                 "related_modules": [n["id"] for n in inputs["modules"]
+                                     if n["label"] == "storage" and m["label"] == "web"]}
+                for m in inputs["modules"]
+            ]}
+        if name == "project_assess":
+            if self.break_file and inputs["path"].endswith("store.py"):
+                raise ReviewError("contract_invalid_json")
+            observations = []
+            if inputs["path"].endswith("server.py"):
+                refs_in_observation = ["L2"]
+                refs_in_observation.extend(next(iter(item["lines"])) for item in inputs["related_context"])
+                observations.append({
+                    "rule": "SC-LOG-01", "title": "记录业务变量", "verdict": "deviation",
+                    "basis": "日志实参是变量", "limitation": "接收端策略未知",
+                    "recommendation": "用固定事件", "references": refs_in_observation,
+                })
+            output = {"checked": list(inputs["controls"]), "observations": observations,
+                      "limitation": "仅核对当前片段", "incomplete": False}
+        if name == "project_challenge":
+            output = {"coverage": "agree", "counterpoint": "限于选段",
+                      "references": [next(iter(inputs["lines"]))],
+                      "decisions": [
+                          {"observation": i, "verdict": "agree", "counterpoint": "规范已核对",
+                           "references": o["references"]}
+                          for i, o in enumerate(inputs["observations"], 1)
+                      ]}
+        return parse(name, json.dumps(output), refs, inputs), 1
+
+
+def test_auto_project_upload_through_review_and_export(environment):
+    api, factory, storage = environment
+    assert project_upload(api, authorize=False).status_code == 422
+    upload_result = project_upload(api)
+    assert upload_result.status_code == 202
+    path = PATH + "/jobs/" + upload_result.json()["data"]["id"]
+    agent = ProjectModel()
+    # Inventory persists before any model request. Profile then advances automatically.
+    assert run_once(factory, storage, agent)
+    assert not agent.calls
+    assert api.get(path).json()["data"]["coverage"]["total_files"] == 5
+    assert run_once(factory, storage, agent)
+    assert api.get(path).json()["data"]["stage"] == "boundaries"
+    assert api.post(path + "/scope", json=SPEC).status_code == 409
+    drain(factory, storage, agent)
+    job = api.get(path).json()["data"]
+    assert job["status"] == "completed", job
+    assert job["mode"] == "project"
+    assert job["documents"]["plan"]["planned_modules"] == 3
+    assert job["coverage"]["files"]["reviewed"] == 3
+    assert job["coverage"]["files"]["excluded"] == 2
+    assert "NEVER_SEND_MARKER" not in repr(agent.calls)
+    assert "log.info" not in repr([v for k, v in agent.calls if k in ("project_profile", "project_plan")])
+    assert {i["scope"][0] for k, i in agent.calls
+            if k == "project_assess" and i["path"].endswith("store.py")} == {1, 121}
+    assert api.get(path + "/coverage?status=excluded").json()["data"]["items"][0]["reason"]
+    plans = api.get(path + "/modules").json()["data"]["items"]
+    assert len(plans) == 3 and all(p["plan"]["rules"] for p in plans)
+    finding = api.get(path + "/findings").json()["data"]["items"][0]
+    assert finding["evidence"]["L2"]["path"] == "demo/web/server.py"
+    assert finding["evidence"]["L2"]["line"] == 2
+    assert any(e["path"] == "demo/storage/store.py" for e in finding["evidence"].values())
+    assert finding["disposition"] == "deviation"
+    evidence = api.get(path + f"/findings/{finding['id']}/evidence").json()["data"]
+    assert "log.info" in evidence["L2"]
+    assert api.post(path + f"/controls/{finding['id']}/reviews",
+                    json={"verdict": "confirmed", "note": "已人工核对",
+                          "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"}).status_code == 201
+    export = api.get(path + "/report").json()
+    assert len(export["files"]) == 5 and len(export["work_items"]) == 4
+    assert export["findings"][0]["history"][-1]["verdict"] == "confirmed"
+    assert export["findings"][0]["history"][-1]["rating"]["score"] == 5.3
+
+
+def test_auto_project_preserves_gaps_and_other_modules(environment):
+    api, factory, storage = environment
+    path = PATH + "/jobs/" + project_upload(api).json()["data"]["id"]
+    drain(factory, storage, ProjectModel(break_file=True))
+    job = api.get(path).json()["data"]
+    assert job["status"] == "partial"
+    assert job["coverage"]["files"]["blocked"] == 1
+    assert job["coverage"]["files"]["reviewed"] == 2
+    assert api.get(path + "/findings").json()["data"]["items"][0]["disposition"] == "deviation"
+
+
+def test_auto_project_simulates_without_fabricating_findings(environment):
+    api, factory, storage = environment
+    path = PATH + "/jobs/" + project_upload(api, simulate=True, authorize=False).json()["data"]["id"]
+    agent = ProjectModel()
+    drain(factory, storage, agent)
+    job = api.get(path).json()["data"]
+    assert job["status"] == "completed" and job["receipts"] == 0 and agent.calls == []
+    assert job["coverage"]["files"]["simulated"] == 3
+    assert api.get(path + "/findings").json()["data"]["items"] == []
+
+
+def test_project_plan_cannot_skip_modules_and_fake_evidence():
+    data = {"modules": [{"id": "A"}, {"id": "B"}], "families": ["LOG"]}
+    with pytest.raises(ReviewError, match="plan_module_set"):
+        parse("project_plan", json.dumps({"notes": [], "gaps": [], "modules": [
+            {"module_id": "A", "families": ["LOG"], "priority": "high", "reason": "test"},
+        ]}), None, data)
+    with pytest.raises(ReviewError, match="invalid_evidence_reference"):
+        parse("project_assess", json.dumps({"checked": ["SC-LOG-01"], "incomplete": False,
+            "limitation": "范围", "observations": [{
+                "verdict": "uncertain", "basis": "观察", "recommendation": "建议",
+                "limitation": "未知", "title": "示例", "rule": "SC-LOG-01", "references": ["L999"],
+            }]}), {"L1"}, {"controls": {"SC-LOG-01": "allowed"}})
+
+
+
+def test_auto_project_advisory_contract_failure_keeps_report(environment):
+    api, factory, storage = environment
+
+    class BadPlanning(ProjectModel):
+        def stage(self, name, inputs, refs=None):
+            if name in {"project_plan", "project_reflection"}:
+                raise ReviewError("contract_invalid_json")
+            return super().stage(name, inputs, refs)
+
+    path = PATH + "/jobs/" + project_upload(api).json()["data"]["id"]
+    drain(factory, storage, BadPlanning())
+    job = api.get(path).json()["data"]
+    assert job["status"] == "partial"
+    assert job["coverage"]["files"]["reviewed"] == 3
+    assert job["documents"]["limitations"]["gaps"] == [
+        "plan: contract_invalid_json", "reflection: contract_invalid_json"
+    ]
+    assert api.get(path + "/report").status_code == 200

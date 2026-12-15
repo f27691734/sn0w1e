@@ -1,5 +1,7 @@
 from typing import Annotated, Literal
 
+from ..security_agent.phase3.cvss import calculate
+
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 MAX_CONTROLS = 12
@@ -87,3 +89,58 @@ class Reflection(Record):
 class ReviewInput(Record):
     verdict: Literal["confirmed", "false_positive", "needs_info", "pending"]
     note: Short
+    cvss_vector: Annotated[str, StringConstraints(max_length=100)] | None = None
+
+    @model_validator(mode="after")
+    def valid_rating(self):
+        if self.cvss_vector is not None:
+            if self.verdict != "confirmed":
+                raise ValueError("CVSS requires a confirmed finding")
+            self.rating()
+        return self
+
+    def rating(self):
+        if self.cvss_vector is None:
+            return None
+        prefix, *parts = self.cvss_vector.split("/")
+        values = [part.split(":") for part in parts]
+        if prefix != "CVSS:3.1" or len(values) != 8 or any(len(pair) != 2 for pair in values):
+            raise ValueError("Expected a CVSS 3.1 base vector")
+        vector, score, severity = calculate(dict(values))
+        return {"vector": vector, "score": score, "severity": severity}
+
+
+class ModuleChoice(Record):
+    module_id: ControlId
+    families: list[ControlId] = Field(max_length=3)
+    related_modules: list[ControlId] = Field(default_factory=list, max_length=2)
+    priority: Literal["normal", "high"]
+    reason: Short
+
+
+class ProjectPlan(Plan):
+    modules: list[ModuleChoice] = Field(min_length=1, max_length=16)
+
+
+class ProjectObservation(Assessment):
+    title: Subject
+    rule: str = Field(pattern=r"^SC-[A-Z]+-[0-9]{2}$")
+    verdict: Literal["deviation", "uncertain"]
+
+
+class ProjectAssessment(Record):
+    checked: list[str] = Field(min_length=1, max_length=40)
+    observations: list[ProjectObservation] = Field(max_length=6)
+    limitation: Short
+    incomplete: bool
+
+
+class Concern(Challenge):
+    observation: int = Field(ge=1, le=6)
+
+
+class ProjectChallenge(Record):
+    decisions: list[Concern] = Field(max_length=6)
+    coverage: Literal["agree", "disputed", "insufficient"]
+    counterpoint: Short
+    references: Refs

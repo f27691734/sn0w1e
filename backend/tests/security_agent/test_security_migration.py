@@ -36,7 +36,7 @@ def test_fresh_database_and_incremental_migration_only_add_core_tables(tmp_path,
         migrate('upgrade','head');migrate('check')
         assert old_rows()==before
         added=set(inspect(engine).get_table_names())-names-{'alembic_version'}
-        assert added=={'security_agent_operations','security_agent_work_items','security_agent_events','security_agent_artifacts','security_agent_manifests','code_review_jobs','code_review_decisions'}
+        assert added=={'security_agent_operations','security_agent_work_items','security_agent_events','security_agent_artifacts','security_agent_manifests','code_review_jobs','code_review_decisions','code_review_modules','code_review_files','code_review_units','code_review_findings'}
         migrate('downgrade','0012')
         assert old_rows()==before
         migrate('upgrade','head')

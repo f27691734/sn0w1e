@@ -14,6 +14,7 @@ from .archive import ReviewError, inspect, metadata, spans, verified_open
 from .contracts import Scope
 from .gateway import LEASE_SECONDS, CodeAgent, clause, versions
 from .models import ReviewJob
+from .project import run_project_unit
 
 logger = logging.getLogger(__name__)
 STAGES = ("profile", "boundaries", "plan", "assess", "challenge", "reflection", "report")
@@ -148,8 +149,16 @@ def run_once(factory=SessionLocal, storage=None, gateway=None):
     job = claim_unit(factory)
     if job is None:
         return False
+    step = None
+    storage = storage or get_storage()
+    gateway = gateway or CodeAgent()
     try:
-        state, stage, status = work_unit(job, storage or get_storage(), gateway or CodeAgent())
+        if job.checkpoint.get("mode") == "project":
+            with factory() as db:
+                step = run_project_unit(db, job, storage, gateway, deepcopy(job.checkpoint))
+            state, stage, status = step.state, step.stage, step.status
+        else:
+            state, stage, status = work_unit(job, storage, gateway)
         error = None
     except Exception as exc:
         state, stage, status = job.checkpoint, job.stage, "failed"
@@ -158,10 +167,12 @@ def run_once(factory=SessionLocal, storage=None, gateway=None):
         # Do not log model responses, archive paths or source.
         logger.warning("Review job %s failed at %s with %s", job.id, stage, type(exc).__name__)
     with factory.begin() as db:
-        db.execute(update(ReviewJob).where(ReviewJob.id == job.id, ReviewJob.claim == job.claim,
-                                          ReviewJob.status == "running")
-                   .values(checkpoint=state, stage=stage, status=status, error=error, claim=None,
-                           lease_until=0, updated=now()))
+        result = db.execute(update(ReviewJob).where(ReviewJob.id == job.id, ReviewJob.claim == job.claim,
+                                                  ReviewJob.status == "running")
+                            .values(checkpoint=state, stage=stage, status=status, error=error, claim=None,
+                                    lease_until=0, updated=now()))
+        if result.rowcount and step is not None:
+            step.apply(db)
     return True
 
 
