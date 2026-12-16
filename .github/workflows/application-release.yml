@@ -1,75 +1,40 @@
-name: Build application update
+name: Attach verified offline package to existing release
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - backend/**
-      - frontend/**
-      - deploy/compose.application.yaml
-      - scripts/package-application.sh
-      - scripts/install-application.sh
-      - scripts/manage-deployment.sh
-      - scripts/project-storage.sh
-      - deploy/compose.storage.yaml
-      - docs/shared-host-storage.md
-      - docs/application-updates.md
-      - .github/workflows/application-release.yml
 
-permissions:
-  contents: write
-
-concurrency:
-  group: application-release-${{ github.ref }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
-  package:
+  attach:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: f27691734/sn0w1e
+      RELEASE_TAG: project-review-a70c5ac25664
+      RELEASE_ID: '484163793'
+      PACKAGE_SHA: a8d8aa3d23c529a3b1397f2ee2f264b0ca8ac2aaebba52973b8b7c263a756b4b
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Build and verify application package
+      - name: Verify existing release and attach published ZIP
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/package-application.sh "$RUNNER_TEMP/application-release"
-          cd "$RUNNER_TEMP/application-release/application-update"
-          sha256sum -c SHA256SUMS
-
-      - name: Build frontend-only update
-        run: bash scripts/package-frontend.sh "$RUNNER_TEMP/frontend-release"
-
-      - name: Publish application update
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/storage-update"
-          cp scripts/project-storage.sh "$RUNNER_TEMP/storage-update/setup.sh"
-          cp scripts/manage-deployment.sh "$RUNNER_TEMP/storage-update/manage-deployment.sh"
-          cp deploy/compose.storage.yaml "$RUNNER_TEMP/storage-update/compose.storage.yaml"
-          cp docs/shared-host-storage.md "$RUNNER_TEMP/storage-update/README.md"
-          chmod 0755 "$RUNNER_TEMP/storage-update/setup.sh"
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz" storage-update
-          (cd "$RUNNER_TEMP" && sha256sum ai-security-audit-project-storage.tar.gz > ai-security-audit-project-storage.tar.gz.sha256)
-          gh release create "application-${GITHUB_SHA:0:12}" \
-            --target "$GITHUB_SHA" \
-            --title "Application update" \
-            --latest=false \
-            --notes-file docs/application-updates.md \
-            "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz" \
-            "$RUNNER_TEMP/application-release/ai-security-audit-application.tar.gz.sha256" \
-            "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz" \
-            "$RUNNER_TEMP/ai-security-audit-project-storage.tar.gz.sha256" \
-            "$RUNNER_TEMP/frontend-release/ai-security-audit-frontend.tar.gz" \
-            "$RUNNER_TEMP/frontend-release/ai-security-audit-frontend.tar.gz.sha256"
+          package=sn0w1e-web-review.zip
+          [[ "$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '.id')" == "$RELEASE_ID" ]]
+          assets=$(gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets")
+          if jq -e --arg name "$package" '.[] | select(.name == $name)' <<<"$assets" >/dev/null; then
+            jq -e --arg name "$package" --arg digest "sha256:$PACKAGE_SHA" \
+              '.[] | select(.name == $name and .state == "uploaded" and .digest == $digest)' <<<"$assets" >/dev/null
+            exit
+          fi
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$package" \
+            "https://raw.githubusercontent.com/$GH_REPO/88c5f2b33e39f83274ab531479193b6d140e942d/$package"
+          printf '%s  %s\n' "$PACKAGE_SHA" "$package" | sha256sum --check
+          gh release upload "$RELEASE_TAG" "$package"
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets" |
+            jq -e --arg name "$package" --arg digest "sha256:$PACKAGE_SHA" \
+              '.[] | select(.name == $name and .state == "uploaded" and .digest == $digest)'
