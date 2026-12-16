@@ -31,7 +31,7 @@ def read_env():
 def test_single_tester_uses_operator_gateway_and_keeps_other_credentials(install, monkeypatch, capsys):
     install("/test/.cac", "example:local")
     env = read_env()
-    assert env["AUDIT_BIND_ADDRESS"] == "127.0.0.1" and env["AUDIT_PORT"] == "8089"
+    assert env["AUDIT_BIND_ADDRESS"] == "0.0.0.0" and env["AUDIT_PORT"] == "8089"
     assert not Path(".review-admin-token").exists()
     proxy = Path(".review-proxy.conf")
     for path in (proxy, Path(".env")):
@@ -42,22 +42,41 @@ def test_single_tester_uses_operator_gateway_and_keeps_other_credentials(install
                        "sha256":hashlib.sha256(key.encode()).hexdigest()}
     assert key not in Path(".env").read_text() and key not in capsys.readouterr().out
     assert key not in env["AUDIT_CODEAGENT_KEY"]
-    monkeypatch.setenv("REVIEW_CLIENT_IP", "192.0.2.7")
+    assert "REVIEW_CLIENT_IP" not in env
+    assert "deny all" not in proxy.read_text() and "$host !~" not in proxy.read_text()
+    assert "X-Frame-Options DENY" in proxy.read_text()
+    assert "$http_origin" in proxy.read_text()
+    monkeypatch.setenv("REVIEW_CLIENT_IP","192.0.2.8")
     install("", "")
-    assert "allow 192.0.2.7; deny all;" in proxy.read_text()
-    remote = read_env()
-    assert remote == dict(env, REVIEW_CLIENT_IP="192.0.2.7", AUDIT_BIND_ADDRESS="0.0.0.0")
-    monkeypatch.delenv("REVIEW_CLIENT_IP")
-    install("", "")
-    assert read_env() == remote and key in proxy.read_text()
+    assert read_env() == env and key in proxy.read_text()
 
 
-@pytest.mark.parametrize("ip", ["0.0.0.0","*","all","10.0.0.0/8","::","192.0.2.5; allow all","224.0.0.1"])
-def test_reject_invalid_or_shared_rules_before_any_write(install, monkeypatch, ip):
+@pytest.mark.parametrize("ip", ["127.0.0.1", "192.0.2.5", "broken"])
+def test_previous_address_cleared_once_without_rotating_credentials(install, monkeypatch, ip):
+    install("/test/.cac", "example:local")
+    env = Path(".env")
+    proxy = Path(".review-proxy.conf")
+    original, config = env.read_text(), proxy.read_text()
+    old = original.replace("0.0.0.0", "127.0.0.1") if ip == "127.0.0.1" else original
+    env.write_text(old + "REVIEW_CLIENT_IP=" + ip + "\n# extra\nOTHER=value\n")
+    proxy.write_text(config.replace("server_name _;", "server_name _; allow 192.0.2.5; deny all;"))
     monkeypatch.setenv("REVIEW_CLIENT_IP", ip)
-    with pytest.raises(SystemExit):
-        install("/test/.cac", "example:local")
-    assert not Path(".env").exists() and not Path(".review-proxy.conf").exists()
+    install("", "")
+    assert env.read_text() == original + "# extra\nOTHER=value\n"
+    assert proxy.read_text() == config
+    env.write_text(original.replace("0.0.0.0", "127.0.0.1"))
+    install("", "")
+    assert read_env()["AUDIT_BIND_ADDRESS"] == "127.0.0.1"
+    assert proxy.read_text() == config
+
+
+def test_bundle_removes_origin_address_filter(install):
+    for script in ("setup-code-review.sh", "start-code-review.sh", "package-code-review.py",
+                   "review-nginx.conf.template"):
+        source = (SCRIPTS / script).read_text()
+        assert "REVIEW_CLIENT_IP" not in source
+        assert "sn0w1e.review-client" not in source
+        assert "@@CLIENT_RULES@@" not in source
 
 
 def test_do_not_replace_existing_login_or_legacy_env(install):

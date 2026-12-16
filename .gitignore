@@ -31,10 +31,12 @@ verification-operator-token.txt
 .review-admin-token.*
 .review-proxy.conf
 .review-proxy.conf.*
+.access-backup.*/
 .cac/
 sn0w1e-cac/
 /sn0w1e-web-review/
 /sn0w1e-web-review*.zip
+/sn0w1e-web-access*.zip
 /code-review-*.json
 /backend/sn0w1e_runtime/r[0-3]-state/
 /backend/sn0w1e_runtime/r3-*-state/

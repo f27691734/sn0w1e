@@ -22,25 +22,12 @@ else
   python3 setup-access.py "" ""
 fi
 
-# Compose must use the normalized value persisted by setup-access.py.
-unset REVIEW_CLIENT_IP
 chmod 755 ./docker-compose
 chmod -R a+rX backend frontend
 install -d -m 700 -o 10001 -g 10001 data/uploads data/reports
 mkdir -p data/postgres data/redis
 ./docker-compose version
-./docker-compose --profile live-review config --format json | python3 -c '
-import json,sys
-from pathlib import Path
-services = json.load(sys.stdin)["services"]
-frontend = services["frontend"]
-ports = frontend["ports"]
-rules = Path(".review-proxy.conf").read_text()
-client = frontend["labels"]["sn0w1e.review-client"]
-if (len(ports) != 1 or (client == "127.0.0.1" and ports[0].get("host_ip") != client)
-        or (client != "127.0.0.1" and ("allow " + client + "; deny all;") not in rules)):
-    raise SystemExit("免登访问范围配置不一致，请检查 REVIEW_CLIENT_IP 与端口绑定。")
-'
+./docker-compose --profile live-review config --quiet
 audit_images=$(./docker-compose --profile live-review config --images)
 while IFS= read -r audit_image; do
   [[ -n "$audit_image" ]] || continue

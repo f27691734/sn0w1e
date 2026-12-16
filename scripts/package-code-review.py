@@ -5,6 +5,7 @@ import hashlib
 import shutil
 import subprocess
 import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
 from pathlib import Path
 
 import yaml
@@ -32,6 +33,7 @@ def bundle(dest, compose, license_file):
         shutil.copyfile(license_file, staging / "docker-compose.LICENSE")
         shutil.copyfile(ROOT / "scripts/setup-review-access.py", staging / "setup-access.py")
         shutil.copyfile(ROOT / "scripts/setup-code-review.sh", staging / "setup.sh")
+        shutil.copyfile(ROOT / "scripts/update-review-access.sh", staging / "update-access.sh")
         shutil.copyfile(ROOT / "scripts/start-code-review.sh", staging / "start.sh")
         shutil.copyfile(ROOT / "scripts/storage-code-review.sh", staging / "storage.sh")
         shutil.copyfile(ROOT / "scripts/review-eval.py", staging / "review-eval.py")
@@ -58,7 +60,6 @@ def bundle(dest, compose, license_file):
         services["frontend"]["image"] = "${REVIEW_FRONTEND_IMAGE:-ai-security-audit-frontend:offline-b5a77fa18703}"
         services["frontend"].pop("build", None)
         services["backend"]["environment"]["AUDIT_ACCESS_POLICY"] = "${REVIEW_GATEWAY_POLICY:?Run bash setup.sh}"
-        services["frontend"]["labels"] = {"sn0w1e.review-client": "${REVIEW_CLIENT_IP:?Run bash setup.sh}"}
         services["frontend"]["volumes"] = [
             "./frontend/dist:/usr/share/nginx/html:ro",
             {"type": "bind", "source": "./.review-proxy.conf",
@@ -102,7 +103,18 @@ if __name__ == "__main__":
     parser.add_argument("zip", type=Path)
     parser.add_argument("--compose", type=Path, required=True)
     parser.add_argument("--compose-license", type=Path, required=True)
+    parser.add_argument("--access-update", type=Path, help="Also create the a70c5ac Web-only update ZIP")
     args = parser.parse_args()
     if args.zip.suffix != ".zip":
         parser.error("Use a .zip path")
+    if args.access_update and (args.access_update.suffix != ".zip" or
+                               args.access_update.resolve() == args.zip.resolve()):
+        parser.error("Use a distinct .zip path for the Web-only update")
     bundle(args.zip.resolve(), args.compose, args.compose_license)
+    if args.access_update:
+        args.access_update.parent.mkdir(parents=True, exist_ok=True)
+        with ZipFile(args.zip) as source, ZipFile(args.access_update, "w", ZIP_DEFLATED) as update:
+            for name in ("update-access.sh", "setup.sh", "setup-access.py", "start.sh",
+                         "frontend/nginx.conf.template", "README.md", "operations.md", "revision.txt"):
+                path = "sn0w1e-web-review/" + name
+                update.writestr(path, source.read(path))

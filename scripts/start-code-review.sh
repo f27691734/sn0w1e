@@ -8,7 +8,6 @@ if [[ "${1:-}" == --help || "$#" -gt 2 ]]; then
   exit 0
 fi
 bash setup.sh "$@"
-unset REVIEW_CLIENT_IP
 review_compose(){ ./docker-compose --profile live-review "$@"; }
 review_compose up -d --no-build --pull never --wait
 review_compose ps

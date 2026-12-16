@@ -1,8 +1,25 @@
 # CodeAgent Web 项目审阅
 
-单人测试版。请在空目录部署。用浏览器打开页面即可，不生成网页管理员口令。参阅[问题复核与置信度](issue-review.md)。新项目的运行与验收见 [运行手册](review-operations.md)。
+开发测试版。全新安装请使用空目录。用浏览器打开页面即可，不生成网页管理员口令。参阅[问题复核与置信度](issue-review.md)。新项目的运行与验收见 [运行手册](review-operations.md)。
 
 在「新建代码审阅」选择「自动规划」，上传 ZIP，确认允许企业模型读取本次审阅所需源码，然后点击「启动 AI 分析」。自动规划会生成项目画像、信任边界、模块计划与工作项，后台进行初审。初审提交的问题可提前查看，初审结束后只对这些问题独立复核并汇总。项目名称默认取 ZIP 文件名，架构说明选填。已有事项可从「指定片段复核」入口单独复核。
+
+## 从 a70c5ac 免登版原地更新
+
+在原部署目录运行。只需下载 sn0w1e-web-access.zip，解压到单独的临时目录。请勿将 ZIP 覆盖解压到正在运行的目录。
+
+~~~bash
+(
+set -eu
+read -r -p '中转服务地址（含协议与端口）: ' REVIEW_MIRROR
+patch=$(mktemp -d)
+curl -fSL "${REVIEW_MIRROR%/}/sn0w1e-web-access.zip" -o "$patch/web.zip"
+python3 -m zipfile -e "$patch/web.zip" "$patch"
+bash "$patch/sn0w1e-web-review/update-access.sh" "$PWD"
+)
+~~~
+
+脚本将原配置保存到当前部署目录下的 `.access-backup.*`，移除原测试电脑 IP 配置，并仅重建 frontend。数据库、操作记录、应用服务以及 CodeAgent 登录目录保持原样。更新前使用默认回环绑定的旧测试版也会改为监听所有 IPv4 网卡。检查首页和任务列表即可，无需重跑审阅。
 
 ## 内网安装与启动
 
@@ -25,8 +42,6 @@
 set -eu
 read -r -p '中转服务地址（含协议与端口）: ' REVIEW_MIRROR
 read -r -p '已登录 .cac 的绝对路径: ' REVIEW_LOGIN
-read -r -p '使用网页的测试电脑 IPv4（直接回车仅监听服务器本机）: ' REVIEW_CLIENT_IP
-export REVIEW_CLIENT_IP
 install_root=$(mktemp -d "$PWD/review.XXXXXXXX")
 cd "$install_root"
 curl -fSL "${REVIEW_MIRROR%/}/sn0w1e-web-review.zip" -o web.zip
@@ -40,16 +55,11 @@ bash start.sh "$REVIEW_LOGIN"
 
 ## 免登录与访问范围
 
-- 远程测试时把 `REVIEW_CLIENT_IP` 设为浏览器所在电脑的直连 IPv4。服务发布到 `0.0.0.0:8089`，浏览器打开 `http://服务器IPv4:8089`。仅此来源可以使用工作台。健康检查 `/api/v1/health` 对其他来源仍返回健康状态。
-- 不设置地址时，首次安装仅监听 `127.0.0.1:8089`。在共享服务器上能够访问该回环端口的其他本机用户也可操作。请优先指定独享的测试电脑 IPv4，避免使用共享出口、代理或跳板机地址。该方式不区分同一来源的不同用户，不适合正式环境。
+- 默认监听 `0.0.0.0:8089`，用浏览器访问 `http://服务器地址:8089`。不校验客户端 IP，无需填写测试电脑地址。
+- **仅限隔离开发测试。** 能访问该端口的所有人共享同一操作身份，均可查看源码和报告、启动任务或提交审核。审核记录不能区分个人。请勿对公网发布。
 - 刷新页面无需重新输入令牌。左侧显示“单人测试”，提交的审核记录归属 `single-tester`。上传时保留向企业模型提供材料的授权确认。内部网关使用仅有操作和审核权限的服务身份，不签发管理员账号。备份时保护 `.env`、`.review-proxy.conf` 和登录目录。不要把它们复制到源码目录或转发给他人。
-- 换电脑或来源地址变更时，在本次部署目录执行下面的命令。将示例地址换成实际地址。后续直接执行 `bash start.sh` 会沿用上次设置。
 
-~~~bash
-REVIEW_CLIENT_IP=192.0.2.15 bash start.sh
-~~~
-
-若页面返回 403，请核对服务器看到的测试电脑来源地址。用服务器 IPv4 访问，域名和伪造的转发地址不会获得授权。排查时可从允许的电脑读取状态。
+网关仍保护浏览器同源请求，保留后端及 CodeAgent 服务间认证。排查时可直接读取状态。
 
 ~~~bash
 curl -fsS -H 'X-Review-Client: web' 'http://服务器IPv4:8089/api/v1/access'
