@@ -5,6 +5,7 @@ from ..security_agent.phase3.cvss import calculate
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 MAX_CONTROLS = 12
+MAX_ISSUES = 6
 Short = Annotated[str, StringConstraints(min_length=1, max_length=480, pattern=r"^[^\p{C}]+$")]
 ControlId = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 Subject = Annotated[Short, Field(max_length=120)]
@@ -76,14 +77,10 @@ class Assessment(Record):
 
 
 class Challenge(Record):
-    verdict: Literal["agree", "disputed", "insufficient"]
+    verdict: Literal["supported", "disputed", "insufficient"]
+    confidence: int = Field(ge=0, le=100)
     counterpoint: Short
     references: Refs
-
-
-class Reflection(Record):
-    themes: Notes
-    gaps: Notes
 
 
 class ReviewInput(Record):
@@ -143,11 +140,8 @@ class ProjectAssessment(Record):
 
 
 class Concern(Challenge):
-    observation: int = Field(ge=1, le=6)
+    observation: int = Field(ge=1, le=MAX_ISSUES)
 
 
 class ProjectChallenge(Record):
-    decisions: list[Concern] = Field(max_length=6)
-    coverage: Literal["agree", "disputed", "insufficient"]
-    counterpoint: Short
-    references: Refs
+    decisions: list[Concern] = Field(min_length=1, max_length=MAX_ISSUES)

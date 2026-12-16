@@ -103,6 +103,11 @@ def usage(db, key):
                 if k in data:
                     stats[k] += data[k]
                     stats[k + "_samples"] += 1
+            if "batch_size" in data:
+                if kind == "request":
+                    stats["submitted_issues"] += data["batch_size"]
+                elif kind == "correction":
+                    stats["correction_issues"] += data["batch_size"]
             if "peak_group_rss_bytes" in data:
                 stats["peak_rss"] = max(stats["peak_rss"], data["peak_group_rss_bytes"])
     return {"total": total, "stages": stages, "limits": limits()}

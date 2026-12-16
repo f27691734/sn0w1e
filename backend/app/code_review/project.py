@@ -13,6 +13,8 @@ from sqlalchemy import func, insert, select, update
 from .archive import BLOCKED, EXT, MAX_FILE, ReviewError, inspect, metadata, verified_open
 from .gateway import rules, versions, provenance
 from .prompting import LEGACY
+from .second_opinion import review_batch
+from .reporting import issue_totals, opinion_bucket
 from .models import ProjectFile, ProjectFinding, ProjectModule, ProjectUnit
 
 PROJECT_STAGES = (
@@ -32,7 +34,6 @@ MARKERS = {
 SIMULATED = {
     "project_profile": {"summary": "模拟项目画像", "unknowns": ["未进行模型判读"]},
     "project_boundaries": {"boundaries": [], "assumptions": [], "unknowns": ["模拟运行"]},
-    "project_reflection": {"themes": [], "gaps": ["模拟运行"]},
 }
 FILE_GROUPS = ("pending", "ready", "reviewed", "needs_info", "blocked", "excluded", "simulated")
 
@@ -162,7 +163,7 @@ def file_counts(db, job_id):
     return {
         "files": counts, "bytes": byte_counts, "total_files": sum(counts.values()),
         "total_bytes": sum(byte_counts.values()),
-        "file_review_basis": "完整范围的已提交判读及所需复核",
+        "file_review_basis": "按文件的全部初审片段统计。问题复核及人工决定单列。",
     }
 
 
@@ -175,33 +176,24 @@ def unit_select(job_id, status):
             .limit(1))
 
 
-def peer_evidence(db, job, source, module, storage, saved_ids=None):
+def peer_evidence(db, job, source, module, storage):
     # Only read a capped excerpt of explicitly eligible files from authorized
     # modules. The model receives text and named references, never a file tool.
     related = module.plan.get("related_modules", [])
     peers = []
-    if saved_ids is not None:
-        for key in saved_ids:
-            peer = db.get(ProjectFile, key)
-            if peer is None or peer.job_id != job.id or peer.module_id not in [source.module_id, *related]:
-                raise ReviewError("scope_peer_missing")
-            peers.append(peer)
-    else:
-        for module_id in [source.module_id, *related[:1]]:
-            candidate = db.scalar(select(ProjectFile).where(
-                ProjectFile.job_id == job.id, ProjectFile.module_id == module_id,
-                ProjectFile.id != source.id, ProjectFile.sha256.is_not(None),
-                ProjectFile.status.in_(("ready", "reviewed", "needs_info"))
-            ).order_by(ProjectFile.path).limit(1))
-            if candidate:
-                peers.append(candidate)
+    for module_id in [source.module_id, *related[:1]]:
+        candidate = db.scalar(select(ProjectFile).where(
+            ProjectFile.job_id == job.id, ProjectFile.module_id == module_id,
+            ProjectFile.id != source.id, ProjectFile.sha256.is_not(None),
+            ProjectFile.status.in_(("ready", "reviewed", "needs_info"))
+        ).order_by(ProjectFile.path).limit(1))
+        if candidate:
+            peers.append(candidate)
     context, evidence = [], {}
     for index, candidate in enumerate(peers, 1):
         try:
             lines, digest = source_lines(storage, job, candidate)
         except (ReviewError, BadZipFile, OSError):
-            if saved_ids is not None:
-                raise ReviewError("scope_peer_unreadable") from None
             continue
         text = {}
         context_size = 0
@@ -219,21 +211,17 @@ def peer_evidence(db, job, source, module, storage, saved_ids=None):
     return context, evidence, [p.id for p in peers]
 
 
-def finding_rows(job, unit, source, check, challenge, locations, catalog):
-    decisions = {item["observation"]: item for item in challenge["decisions"]}
+def finding_rows(job, unit, source, check, catalog):
     for index, observation in enumerate(check["observations"], 1):
-        verdict = decisions[index]
-        evidence = {ref: locations[ref] for ref in
-                    sorted(set(observation["references"] + verdict["references"]))}
+        evidence = {ref: check["evidence"][ref] for ref in observation["references"]}
         yield {
             "id": stable_id(job.id, f"finding:{unit.id}:{index}"),
-            "job_id": job.id, "unit_id": unit.id,
-            "disposition": observation["verdict"] if verdict["verdict"] == "agree" else "uncertain",
+            "job_id": job.id, "unit_id": unit.id, "disposition": "uncertain",
             "result": {"title": observation["title"], "rule": observation["rule"],
                        "requirement": catalog[observation["rule"]][0],
-                       "assessment": observation, "challenge": verdict, "evidence": evidence,
-                       "partial_scope": check.get("scope_partial"),
-                       "auxiliary_excerpts": check.get("auxiliary_excerpts"),
+                       "assessment": observation, "challenge": None, "evidence": evidence,
+                       "partial_scope": check["scope_partial"],
+                       "auxiliary_excerpts": check["auxiliary_excerpts"],
                        "scope": [{"path": source.path, "start": unit.start, "end": unit.end}]},
         }
 
@@ -245,9 +233,8 @@ def brief(document):
             for key, value in document.items()}
 
 
-def assess_unit(db, job, storage, step, call, catalog, challenge):
-    status = "assessed" if challenge else "queued"
-    row = db.execute(unit_select(job.id, status)).one_or_none()
+def assess_unit(db, job, storage, step, call, catalog):
+    row = db.execute(unit_select(job.id, "queued")).one_or_none()
     if row is None:
         return step.advance()
     unit, source, module = row
@@ -266,8 +253,7 @@ def assess_unit(db, job, storage, step, call, catalog, challenge):
             if not locations:
                 values["status"] = "reviewed"
             else:
-                saved_ids = unit.assessment["peer_ids"] if challenge else None
-                context, peers, peer_ids = peer_evidence(db, job, source, module, storage, saved_ids)
+                context, peers, peer_ids = peer_evidence(db, job, source, module, storage)
                 locations.update(peers)
                 payload = {
                     "related_context": context,
@@ -277,67 +263,42 @@ def assess_unit(db, job, storage, step, call, catalog, challenge):
                     "path": source.path, "scope": [unit.start, unit.end], "lines": refs,
                     "controls": {key: catalog[key][1] for key in selected},
                 }
-                if not challenge:
-                    values["assessment"] = call("project_assess", payload, set(locations), unit.id)
-                    values["assessment"]["peer_ids"] = peer_ids
-                    values["assessment"]["scope_partial"] = unit.start > 1 or unit.end < source.lines
-                    values["assessment"]["auxiliary_excerpts"] = len(context)
-                    values["assessment"]["evidence"] = {ref: locations[ref] for o in
-                        values["assessment"]["observations"] for ref in o["references"]}
+                check = call("project_assess", payload, set(locations), unit.id)
+                check.update(peer_ids=peer_ids, scope_partial=unit.start > 1 or unit.end < source.lines,
+                             auxiliary_excerpts=len(context), issue_count=len(check["observations"]),
+                             evidence={ref: locations[ref] for o in check["observations"]
+                                       for ref in o["references"]})
+                values["assessment"] = check
+                findings = list(finding_rows(job, unit, source, check, catalog))
+                if findings:
                     values["status"] = "assessed"
+                elif check["incomplete"]:
+                    values.update(status="needs_info", reason="assessment_incomplete")
                 else:
-                    payload["observations"] = unit.assessment["observations"]
-                    # Use the same context as the assessment where it cited peer
-                    # evidence. Recover the recorded references from the snapshot.
-                    prior = unit.assessment["evidence"]
-                    if any(locations.get(ref) != item for ref, item in prior.items()):
-                        raise ReviewError("scope_peer_evidence_changed")
-                    response = call("project_challenge", payload, set(locations), unit.id)
-                    values["challenge"] = response
-                    gap = (unit.assessment["incomplete"] or response["coverage"] != "agree")
-                    values["status"] = "needs_info" if gap else "reviewed"
-                    values["reason"] = "incomplete_review_or_challenge" if gap else None
-                    findings = list(finding_rows(job, unit, source, unit.assessment, response, locations, catalog))
+                    values["status"] = "reviewed"
     except (ReviewError, BadZipFile, OSError) as exc:
         values.update(status="blocked", reason=review_error(exc))
-        if challenge and unit.assessment:
-            # A failed independent pass preserves the original observation as pending evidence.
-            original = unit.assessment["observations"]
-            decisions = [{"observation": i, "verdict": "insufficient",
-                          "counterpoint": "独立复核未完成", "references": o["references"]}
-                         for i, o in enumerate(original, 1)]
-            findings = list(finding_rows(job, unit, source, unit.assessment, {"decisions": decisions},
-                                         unit.assessment["evidence"], catalog))
     step.updates.append((ProjectUnit, unit.id, values))
     if findings:
-        # Recovery of a failed challenge uses the unchanged assessment and the same IDs.
-        prior = {f.id: f for f in db.scalars(select(ProjectFinding).where(ProjectFinding.unit_id == unit.id))}
-        if not prior:
-            step.inserts.append((ProjectFinding, findings))
-        elif set(prior) != {row["id"] for row in findings}:
-            raise ReviewError("recovery_identity_changed")
-        else:
-            for row in findings:
-                old = prior[row["id"]]
-                if old.result["assessment"] != row["result"]["assessment"]:
-                    raise ReviewError("recovery_identity_changed")
-                if values.get("challenge"):
-                    row["result"]["before_recovery"] = old.result
-                    step.updates.append((ProjectFinding, old.id, {
-                        "result": row["result"], "disposition": row["disposition"]}))
+        step.inserts.append((ProjectFinding, findings))
 
-    remaining = db.scalars(select(ProjectUnit.status).where(
-        ProjectUnit.file_id == source.id, ProjectUnit.id != unit.id
-    )).all()
-    states = set(remaining) | {values["status"]}
-    if not states.intersection({"queued", "assessed"}):
-        options = ("blocked", "needs_info", "simulated", "reviewed")
-        outcome = next(value for value in options if value in states)
-        step.updates.append((ProjectFile, source.id, {
-            "status": outcome,
-            "reason": values.get("reason") or ("work_units_incomplete" if outcome in
-                                              {"blocked", "needs_info"} else None),
-        }))
+    # Coverage belongs to the first pass. A later unresolved opinion must not
+    # turn a fully read file into a gap or hide an actual partial assessment.
+    others = db.execute(select(ProjectUnit.status, ProjectUnit.assessment["incomplete"].as_boolean(),
+                               ProjectUnit.assessment.is_not(None))
+                        .where(ProjectUnit.file_id == source.id, ProjectUnit.id != unit.id)).all()
+    if not any(status == "queued" for status, _, _ in others):
+        # After a single-item retry, a sibling can have a valid assessment
+        # but a failed second opinion. Only an initial failure blocks this file.
+        states = {status for status, _, assessed in others if not assessed} | {values["status"]}
+        incomplete = (values.get("assessment") or {}).get("incomplete") or any(x for _, x, _ in others)
+        if "blocked" in states:
+            outcome, reason = "blocked", values.get("reason") or "work_units_incomplete"
+        elif incomplete:
+            outcome, reason = "needs_info", "assessment_incomplete"
+        else:
+            outcome, reason = ("simulated" if "simulated" in states else "reviewed"), None
+        step.updates.append((ProjectFile, source.id, {"status": outcome, "reason": reason}))
 
 
 def report_artifacts(db, job_id):
@@ -349,22 +310,26 @@ def report_artifacts(db, job_id):
                  .where(ProjectUnit.job_id == job_id).execution_options(yield_per=100))
     for unit, plan in db.execute(statement):
         checked = set((unit.assessment or {}).get("checked", []))
+        missing = not unit.assessment or unit.assessment["incomplete"]
         for rule in plan["rules"]:
             stats = by_rule.setdefault(rule, {"planned": 0, "checked": 0, "gaps": 0})
             stats["planned"] += 1
             stats["checked"] += int(rule in checked)
-            stats["gaps"] += int(unit.status in {"needs_info", "blocked"} or rule not in checked)
-            for label, test in (("shared_gaps", unit.status in {"needs_info", "blocked"}),
+            stats["gaps"] += int(missing or rule not in checked)
+            for label, test in (("shared_gaps", missing),
                                 ("unchecked", rule not in checked)):
                 stats[label] = stats.get(label, 0) + int(test)
     findings = Counter()
-    for rule, result in db.execute(select(ProjectFinding.disposition, ProjectFinding.result)
-                                   .where(ProjectFinding.job_id == job_id)
-                                   .execution_options(yield_per=100)):
-        findings[rule] += 1
-        stats = by_rule.get(result["rule"])
+    # Use the same per-issue classification as the report, including failures.
+    statement = (select(opinion_bucket(), ProjectFinding.result["rule"].as_string())
+                 .join_from(ProjectFinding, ProjectUnit, ProjectUnit.id == ProjectFinding.unit_id)
+                 .where(ProjectFinding.job_id == job_id, ProjectUnit.job_id == job_id)
+                 .execution_options(yield_per=100))
+    for bucket, rule in db.execute(statement):
+        findings[bucket] += 1
+        stats = by_rule.get(rule)
         if stats is not None:
-            key = "deviations" if rule == "deviation" else "uncertain"
+            key = "deviations" if bucket == "deviation" else bucket
             stats[key] = stats.get(key, 0) + 1
     return coverage, dict(findings), by_rule
 
@@ -394,12 +359,12 @@ def run_project_unit(db, job, storage, gateway, state):
         state["receipts"] += receipts
         return answer
 
-    def document(name, payload, fallback, advisory=False):
+    def document(name, payload, fallback):
         try:
             return call(f"project_{name}", payload)
         except ReviewError as exc:
             code = str(exc)
-            if code in {"cancelled", "call_budget_exhausted", "time_budget_exhausted", "low_space", "auth_error"} or (not advisory and not code.startswith("contract_")):
+            if code in {"cancelled", "call_budget_exhausted", "time_budget_exhausted", "low_space", "auth_error"} or not code.startswith("contract_"):
                 raise
             gaps = documents.setdefault("limitations", {"gaps": []})["gaps"]
             issue = f"{name}: {code}"
@@ -414,9 +379,17 @@ def run_project_unit(db, job, storage, gateway, state):
                 summary = metadata(entries)
                 modules, files = inventory_rows(job.id, entries)
             markers = sorted({m for module in modules for m in module["profile"]["manifests"]})
-            summary.update(module_count=len(modules), manifest_names=markers)
+            counts = Counter(f["status"] for f in files)
+            summary.update(module_count=len(modules), manifest_names=markers,
+                           eligible_count=counts["pending"], excluded_count=counts["excluded"],
+                           blocked_count=counts["blocked"])
             state["inventory"] = summary
             step.inserts.extend([(ProjectModule, modules), (ProjectFile, files)])
+            return step
+        if not state["inventory"]["eligible_count"]:
+            documents["profile"] = {"summary": "没有可纳入初审的文件。请查看排除原因和受阻清单。", "unknowns": []}
+            documents["limitations"] = {"gaps": ["profile: no_eligible_files"]}
+            step.stage = "report"
             return step
         documents["profile"] = document("profile", state["inventory"], {
             "summary": "归档资产清单已生成，模型项目画像未通过校验",
@@ -470,7 +443,9 @@ def run_project_unit(db, job, storage, gateway, state):
                     info = {"status": "simulated"}
                 else:
                     lines, digest = source_lines(storage, job, source)
-                    chunks = ranges(lines) if any(line.strip() for line in lines) else []
+                    chunks = ([span for span in ranges(lines)
+                               if any(line.strip() for line in lines[span[0]-1:span[1]])]
+                              if any(line.strip() for line in lines) else [])
                     step.inserts.append((ProjectUnit, [
                         dict(id=stable_id(job.id, f"unit:{source.id}:{start}"), job_id=job.id,
                              file_id=source.id, start=start, end=end, status="queued")
@@ -482,20 +457,23 @@ def run_project_unit(db, job, storage, gateway, state):
                 info = {"status": "blocked", "reason": review_error(exc)}
             step.updates.append((ProjectFile, source.id, info))
             return step
-    elif stage in {"assess", "challenge"}:
-        assess_unit(db, job, storage, step, call, rules(), stage == "challenge")
+    elif stage == "assess":
+        assess_unit(db, job, storage, step, call, rules())
+        return step
+    elif stage == "challenge":
+        review_batch(db, job, step, call, lambda source: source_lines(storage, job, source), review_error)
         return step
     elif stage == "reflection":
-        findings = db.scalars(select(ProjectFinding).where(
-            ProjectFinding.job_id == job.id
-        ).order_by(ProjectFinding.id).limit(24)).all()
-        coverage, counts, policies = report_artifacts(db, job.id)
-        state["reflection_sample"] = {"total": sum(counts.values()), "sample": len(findings)}
-        documents["reflection"] = document("reflection", {
-            "coverage": coverage, "findings": counts, "policies": policies,
-            "sample": [{"rule": f.result["rule"], "state": f.disposition,
-                        "limitation": f.result["assessment"]["limitation"]} for f in findings],
-        }, {"themes": [], "gaps": ["模型归并未完成，详见已保存的复核记录"]}, advisory=True)
+        counts = issue_totals(db, job.id)
+        total = counts.total()
+        state["reflection_sample"] = {"total": total, "sample": total}
+        documents["reflection"] = {
+            "themes": [f"初审提出 {total} 条。已有证据支持 {counts['deviation']} 条，"
+                       f"存在反证 {counts['disputed']} 条，材料不足 {counts['uncertain']} 条。"
+                       if total else "初审未提交问题，无需二次复核。"],
+            "gaps": [f"有 {counts['unfinished']} 条技术中断，尚未取得复核意见。"]
+                    if counts["unfinished"] else [],
+        }
     elif stage == "report":
         coverage, findings, policies = report_artifacts(db, job.id)
         counts = coverage["files"]
@@ -506,6 +484,9 @@ def run_project_unit(db, job, storage, gateway, state):
                                    "policies": policies}
         state.pop("recovering", None)
         has_gaps = "limitations" in documents or any(counts[k] for k in ("blocked", "needs_info", "ready", "pending"))
+        if db.scalar(select(ProjectUnit.id).where(ProjectUnit.job_id == job.id,
+                                                  ProjectUnit.status.in_(("blocked", "assessed", "queued"))).limit(1)):
+            has_gaps = True
         step.status = "partial" if has_gaps else "completed"
         return step
     step.advance()

@@ -151,7 +151,7 @@ addControl()
     </section>
 
     <ReviewRuntime :key="job.id" :job="job" :busy="busy" @recover="action"/>
-    <ProjectReport v-if="isProject && (completed || ['challenge','reflection','report'].includes(job.stage))" :key="'report-'+job.id" :job="job" @download="exportJson"/>
+    <ProjectReport v-if="isProject && (completed || ['assess','challenge','reflection','report'].includes(job.stage))" :key="'report-'+job.id" :job="job" @download="exportJson"/>
     <section v-if="job.status === 'awaiting_scope' && editable" class="panel workflow-panel">
       <h2>指定审阅范围</h2>
       <p>填写要复核的既有问题或控制要求。路径相对 ZIP 根目录，行号包含起止行。</p>
@@ -198,7 +198,7 @@ addControl()
 
     <section id="coverage" class="panel workflow-panel" v-if="isProject && job.coverage">
       <h2>覆盖与任务计划</h2>
-      <p>{{ job.coverage.total_files }} 个文件。含全部分段的判读及适用复核后才记为已审阅。</p>
+      <p>{{ job.coverage.total_files }} 个文件。文件覆盖按初审全部片段统计。复核异常只影响问题状态。</p>
       <p class="review-stages">
         <span v-for="(count, status) of job.coverage.files" :key="status">
           {{ coverageStates[status] }} {{ count }} · {{ Math.round((job.coverage.bytes[status] || 0) / 1024) }} KiB
@@ -231,7 +231,7 @@ addControl()
 
     <section id="compliance" class="panel workflow-panel" v-if="isProject && job.compliance">
       <h2>安全规范合规报告</h2>
-      <p>统计单位为工作项。已判读条款仍可能存在待补证或受阻项。</p>
+      <p>计划、判读和缺口按工作项计数。复核意见按问题计数，技术中断单独列出。</p>
       <el-table :data="Object.entries(job.compliance).map(([rule, result]) => ({rule, ...result}))" empty-text="没有可统计的条款工作项">
         <el-table-column prop="rule" label="条款" min-width="130"/>
         <el-table-column prop="planned" label="已计划" min-width="85"/>
@@ -239,8 +239,10 @@ addControl()
         <el-table-column prop="gaps" label="条款缺口" min-width="85"/>
         <el-table-column prop="shared_gaps" label="共用缺口" min-width="92"/>
         <el-table-column prop="unchecked" label="未判读" min-width="84"/>
-        <el-table-column label="明确偏差" min-width="90"><template #default="{ row }">{{ row.deviations || 0 }}</template></el-table-column>
-        <el-table-column label="待核实" min-width="85"><template #default="{ row }">{{ row.uncertain || 0 }}</template></el-table-column>
+        <el-table-column label="证据支持" min-width="90"><template #default="{ row }">{{ row.deviations || 0 }}</template></el-table-column>
+        <el-table-column label="材料不足" min-width="90"><template #default="{ row }">{{ row.uncertain || 0 }}</template></el-table-column>
+        <el-table-column label="有反证" min-width="85"><template #default="{ row }">{{ row.disputed || 0 }}</template></el-table-column>
+        <el-table-column label="复核受阻" min-width="90"><template #default="{ row }">{{ row.unfinished || 0 }}</template></el-table-column>
       </el-table>
     </section>
     <section id="report" class="panel workflow-panel" v-if="!isProject && rows.length">
@@ -255,7 +257,7 @@ addControl()
         <details v-if="row.assessment">
           <summary>依据、复核与证据</summary>
           <p>{{ row.assessment.limitation }}</p>
-          <p v-if="row.challenge">{{ row.challenge.counterpoint }}</p>
+          <p v-if="row.challenge">{{ outcomes[row.challenge.verdict] }} · 置信度 {{ row.challenge.confidence }}/100　{{ row.challenge.counterpoint }}</p><p v-else-if="row.disposition==='conforms'">初审符合，无需复核。</p>
         </details>
         <details v-if="row.history.length">
           <summary>{{ outcomes[row.history.at(-1)!.verdict] }} · 查看审核记录</summary>

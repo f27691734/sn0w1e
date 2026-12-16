@@ -12,6 +12,38 @@ def timing(values):
             "p95":values[ceil(.95*len(values))-1] if values else None}
 
 
+def second_opinions(report):
+    """Count only observed decisions. No labels are inferred for missing feedback."""
+    groups = defaultdict(Counter)
+    human = Counter()
+    unscored = 0
+    for row in report["findings"]:
+        score = row.get("confidence")
+        if not row.get("receipt") or type(score) is not int or not 0 <= score <= 100:
+            unscored += 1
+            continue
+        band = "80-100" if score >= 80 else "50-79" if score >= 50 else "0-49"
+        last = row["history"][-1] if row["history"] else {}
+        verdict = last.get("verdict", "pending")
+        groups[band][verdict] += 1
+        if verdict in ("confirmed", "false_positive"):
+            human[row["challenge"]["verdict"]+" / "+verdict] += 1
+    by_score = {}
+    for band, counts in sorted(groups.items()):
+        n = counts["confirmed"] + counts["false_positive"]
+        by_score[band] = {"counts": counts, "labeled": n,
+                          "confirmed_fraction": counts["confirmed"]/n if n else None}
+    calls = [a for a in report.get("attempts", []) if a["stage"] == "project_challenge"]
+    elapsed = sum(a.get("elapsed_ms") or 0 for a in report.get("attempts", []))
+    spent = sum(a.get("elapsed_ms") or 0 for a in calls)
+    return {"elapsed_ms": spent, "attempt_time_pct": round(100*spent/elapsed, 2) if elapsed else None,
+            "routing": report.get("progress", {}).get("review"), "by_score": by_score,
+            "unscored": unscored, "human_outcomes": human, "attempts": len(calls),
+            "cli_samples": sum(a["metrics"].get("cli_ms") is not None for a in calls),
+            "cli_ms": sum(a["metrics"].get("cli_ms") or 0 for a in calls),
+            "batch_size": timing(a["metrics"].get("batch_size") for a in calls if a["kind"]=="request")}
+
+
 def evaluate(report):
     attempts=report.get("attempts",[])
     groups=defaultdict(list)
@@ -56,7 +88,7 @@ def evaluate(report):
     passed=sum(calls[0]["status"] in ("valid","committed") for calls in groups.values())
     earliest=min((a["started"]+a["elapsed_ms"]/1000 for a in attempts if a["stage"]=="project_challenge"
                   and a["status"]=="committed" and a["elapsed_ms"] is not None),default=None)
-    return dict(edition=report.get("edition","original"),status=report["status"],simulation=report["simulation"],
+    return dict(issue_review=second_opinions(report),edition=report.get("edition","original"),status=report["status"],simulation=report["simulation"],
         wall_seconds=report["updated"]-report["created"],first_completed_challenge_s=round(earliest-report["created"],2) if earliest else None,
         cli_profiles=[{"version":k[0],"model":k[1],"requests":v} for k,v in cli.items()],
         attempts=len(attempts),logical_requests=len(groups),first_pass=passed/len(groups) if groups else None,

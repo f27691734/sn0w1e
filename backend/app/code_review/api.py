@@ -16,6 +16,7 @@ from ..storage import MAX_UPLOAD_BYTES, LocalStorage, UploadError, get_storage
 from .archive import ReviewError, inspect, spans, verified_open
 from .contracts import ReviewInput, Scope
 from . import prompting, reporting
+from .second_opinion import evidence_lines
 from .gateway import CodeAgent, clause, rules, versions
 from .telemetry import public_call, usage
 from .models import Decision, ReviewCall, ProjectFile, ProjectFinding, ProjectModule, ProjectUnit, ReviewJob
@@ -168,7 +169,7 @@ def detail(job_id: UUID, db: Db, actor: Actor):
 @router.get("/jobs/{job_id}/findings")
 def findings(job_id: UUID, db: Db, actor: Actor, offset: Annotated[int, Query(ge=0)] = 0,
              bucket: str = "", manual: str = "", nature: str = "", q: Annotated[str, Query(max_length=160)] = "",
-             group: UUID | None = None):
+             group: UUID | None = None, order: Literal["default", "confidence", "low_confidence"] = "default"):
     job = read_job(db, job_id, actor)
     sample = None
     if group:
@@ -176,7 +177,7 @@ def findings(job_id: UUID, db: Db, actor: Actor, offset: Annotated[int, Query(ge
                                                                ProjectFinding.id == str(group)))
         if not sample:
             raise HTTPException(404, "记录不存在。")
-    query = reporting.query(job.id, bucket, manual, nature, q.strip(), sample)
+    query = reporting.query(job.id, bucket, manual, nature, q.strip(), sample, order)
     rows = db.execute(query.offset(offset).limit(51)).all()
     history = decisions(db, job, [row.id for row, _ in rows[:50]])
     return {"data": {"items": [reporting.view(row, history, state) for row, state in rows[:50]],
@@ -206,9 +207,8 @@ def gaps(job_id: UUID, db: Db, actor: Actor, offset: Annotated[int, Query(ge=0)]
              .order_by(ProjectUnit.status, ProjectFile.path, ProjectUnit.start).offset(offset).limit(51))
     rows = db.execute(query).all()
     return {"data": {"items": [{"id": u.id, "path": path, "start": u.start, "end": u.end, "reason": u.reason,
-                      "step": "challenge" if u.assessment else "assess", "retryable": reporting.recoverable(u),
-                      "limitation": (u.assessment or {}).get("limitation"), "coverage": (u.challenge or {}).get("coverage"),
-                      "note": (u.challenge or {}).get("counterpoint")} for u, path in rows[:50]],
+                      "step": "challenge" if u.assessment and u.status == "blocked" else "assess", "retryable": reporting.recoverable(u),
+                      "limitation": (u.assessment or {}).get("limitation"), "incomplete": bool((u.assessment or {}).get("incomplete"))} for u, path in rows[:50]],
                       "has_more": len(rows) > 50}}
 
 
@@ -229,16 +229,31 @@ def retry(job_id: UUID, db: Db, actor: Actor, storage: Storage, unit_id: UUID | 
     stmt = select(ProjectUnit).where(ProjectUnit.job_id == job.id, ProjectUnit.status == "blocked")
     if unit_id:
         stmt = stmt.where(ProjectUnit.id == str(unit_id))
-    files = set()
+    files, changed = set(), False
     stage = "challenge"
     for unit in db.scalars(stmt.with_for_update()):
         if not reporting.recoverable(unit):
             continue
-        files.add(unit.file_id)
-        unit.status, unit.reason = ("assessed" if unit.assessment else "queued"), None
-        if not unit.assessment:
+        if unit.assessment:
+            retried = False
+            for issue in db.scalars(select(ProjectFinding).where(ProjectFinding.job_id == job.id,
+                                                                  ProjectFinding.unit_id == unit.id)):
+                reason = issue.result.get("review_error")
+                if not issue.result.get("challenge") and reporting.retryable_reason(reason):
+                    issue.result = dict(issue.result, previous_error=reason, review_error=None)
+                    retried = True
+            if not retried:
+                continue
+            unit.status = "assessed"
+            if unit.challenge:
+                unit.challenge = dict(unit.challenge, errors={k: v for k, v in unit.challenge["errors"].items()
+                                                             if not reporting.retryable_reason(v)})
+        else:
+            files.add(unit.file_id)
+            unit.status = "queued"
             stage = "assess"
-    if not files:
+        changed, unit.reason = True, None
+    if not changed:
         raise HTTPException(409, "没有可恢复的技术中断。待补证项需要人工核对。")
     for file in db.scalars(select(ProjectFile).where(ProjectFile.job_id == job.id, ProjectFile.id.in_(files))):
         file.status, file.reason = "ready", None
@@ -264,23 +279,11 @@ def read_evidence(job_id: UUID, finding_id: UUID, db: Db, actor: Actor, storage:
                                                  ProjectFinding.job_id == job.id))
     if row is None:
         raise HTTPException(404, "未找到审阅结论。")
-    results, files = {}, {}
-    for ref, citation in row.result["evidence"].items():
-        path = citation["path"]
-        if path not in files:
-            source = db.scalar(select(ProjectFile).where(ProjectFile.job_id == job.id, ProjectFile.path == path))
-            if source is None:
-                raise HTTPException(409, "找不到快照中的证据文件。")
-            try:
-                files[path] = source_lines(storage, job, source)
-            except (ReviewError, OSError, BadZipFile):
-                raise HTTPException(409, "证据文件无法校验。") from None
-        lines, digest = files[path]
-        line = citation["line"]
-        if digest != citation["sha256"] or not 0 < line <= len(lines):
-            raise HTTPException(409, "快照证据与记录不一致。")
-        results[ref] = lines[line - 1][:1500]
-    return {"data": results}
+    try:
+        lines = evidence_lines(db, job, row.result["evidence"], lambda source: source_lines(storage, job, source), {})
+    except (ReviewError, OSError, BadZipFile) as exc:
+        raise HTTPException(409, "快照证据与记录不一致。") from exc
+    return {"data": {ref: text[:1500] for ref, text in lines.items()}}
 
 
 @router.get("/jobs/{job_id}/modules")

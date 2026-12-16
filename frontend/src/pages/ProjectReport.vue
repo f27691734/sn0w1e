@@ -2,7 +2,7 @@
 import { ElPagination } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
 import { access, errorMessage, get, post } from '../api'
-import { outcomes, buckets, natures, feedbacks, type JobDetail, type Distribution, type ReviewedControl, type ReviewPage } from '../code-review-api'
+import { explain, outcomes, buckets, natures, feedbacks, type JobDetail, type Distribution, type ReviewedControl, type ReviewPage } from '../code-review-api'
 const props = defineProps<{job:JobDetail}>()
 defineEmits<{download:[]}>()
 const url = '/code-review/jobs/' + props.job.id
@@ -13,7 +13,7 @@ const counts = computed(() => page.value?.distribution)
 const offset = ref(0)
 const error = ref('')
 const busy = ref(false)
-const filters = reactive({bucket:'',manual:'',nature:'',q:'',group:''})
+const filters = reactive({bucket:'',manual:'',nature:'',order:'default',q:'',group:''})
 const choices = ['confirmed','false_positive','needs_info','pending']
 const evidence = reactive<Record<string,Record<string,string>>>({})
 const drafts = reactive<Record<string,{note:string;nature:string;feedback:string;vector:string;start:number}>>({})
@@ -61,20 +61,26 @@ async function decide(id:string,verdict:string) {
 
 <template>
 <section class="panel review-console" id="report">
-  <div class="line"><h2>{{ final ? '审阅报告' : '阶段快照' }}</h2><span v-if="counts">{{ counts.total }} 条 · 明确标为漏洞 {{ counts.confirmed_security }} 条</span>
+  <div class="line"><h2>{{ final ? '问题报告' : '已提交的初审问题' }}</h2><span v-if="counts">{{ counts.total }} 条 · 人工确认漏洞 {{ counts.confirmed_security }} 条</span>
     <span class="spacer"/><el-button @click="load(offset)">刷新记录</el-button><el-button :disabled="!final" @click="$emit('download')">导出完整 JSON</el-button>
   </div>
   <p v-if="!final">当前只显示已入账的记录，报告完成后可以审核。</p>
   <el-alert v-if="error" :title="error" type="error" @close="error=''"/>
   <template v-if="counts && page">
-    <p v-if="!counts.total">当前没有可列出的记录。请同时核对文件覆盖和工作项缺口。</p>
+    <p v-if="!counts.total">当前还没有初审问题。无问题的工作项不触发复核，请同时核对初审缺口。</p>
     <template v-else>
       <div class="totals">
-        <button v-for="(name,key) in buckets" v-show="key!=='unknown'||counts.buckets[key]" :key="key"
+        <button v-for="(name,key) in buckets" v-show="!['waiting','unknown'].includes(String(key))||counts.buckets[key]" :key="key"
                 :aria-pressed="filters.bucket===key" @click="filters.bucket=filters.bucket===key?'':key;load()">
           {{ name }}<strong>{{ counts.buckets[key]||0 }}</strong>
         </button>
       </div>
+      <p class="score-note">置信度表示复核模型认为现有证据支持原问题的程度。分数未经概率校准，与严重程度分开。只有人工可以确认问题或标记误报。</p>
+      <details v-if="Object.keys(counts.human_outcomes).length">
+        <summary>复核意见与人工结论对照</summary>
+        <p>仅统计每条最近一次明确的人工决定。未审核和补证中的问题不计入。</p>
+        <p v-for="(stats,k) in counts.human_outcomes" :key="k">{{ buckets[k] }}　确认 {{ stats.confirmed||0 }}　误报 {{ stats.false_positive||0 }}</p>
+      </details>
       <p v-if="counts.unclassified_confirmations">另有 {{ counts.unclassified_confirmations }} 条已确认记录未明确性质，请核对后再统计漏洞数。</p>
       <div class="line"><span v-for="key of choices" :key="key">{{ outcomes[key] }} {{ counts.manual[key]||0 }}</span></div>
       <details class="soft" v-if="counts.common.length">
@@ -97,6 +103,10 @@ async function decide(id:string,verdict:string) {
         <select v-model="filters.nature" aria-label="问题性质" @change="load()"><option value="">所有性质</option>
           <option v-for="(name,key) of natures" :key="key" :value="key">{{ name }}</option>
         </select>
+        <select v-model="filters.order" aria-label="置信度排序" @change="load()">
+          <option value="default">默认顺序</option><option value="confidence">置信度从高到低</option>
+          <option value="low_confidence">置信度从低到高</option>
+        </select>
         <el-button native-type="submit">搜索</el-button>
         <el-button @click="reset()">{{ filters.group?'退出分组':'清空筛选' }}</el-button>
       </form>
@@ -105,16 +115,20 @@ async function decide(id:string,verdict:string) {
                        layout="prev, pager, next, jumper" @current-change="(n:number)=>load((n-1)*50)"/>
       </div>
       <details class="soft" v-if="page.items.length"><summary>本页目录 · {{ page.items.length }} 条</summary>
-        <p v-for="item of page.items" :key="item.id"><a :href="'#finding-'+item.id">{{ item.display_title }}</a></p>
+        <p v-for="item of page.items" :key="item.id"><a :href="'#finding-'+item.id">{{ item.display_title }}</a> · {{ buckets[item.bucket||'unknown'] }}<span v-if="item.confidence!=null"> · {{ item.confidence }}/100</span></p>
       </details>
       <article v-for="row of page.items" :key="row.id" class="list-item" :id="'finding-'+row.id">
         <div class="line">
           <span class="chip" :class="row.bucket">{{ buckets[row.bucket||'unknown'] }}</span>
+          <span v-if="row.receipt && row.confidence!=null" class="score">置信度 <strong>{{ row.confidence }}</strong> / 100</span>
           <span>{{ row.rule }}</span><span class="spacer"/><b>{{ outcomes[row.history.at(-1)?.verdict||'pending'] }}</b>
         </div>
         <h3>{{ row.display_title }}</h3>
         <template v-if="row.assessment">
-          <p>{{ row.assessment.basis }}</p>
+          <p v-if="row.receipt && row.challenge" class="opinion"><b>复核意见　</b>{{ row.challenge.counterpoint }}</p>
+          <p v-else-if="row.review_error" class="warn">保留初审记录，未取得有效意见。{{ explain(row.review_error) }}</p>
+          <p v-else>等待问题复核。初审意见暂供参考。</p>
+          <p><b>初审依据　</b>{{ row.assessment.basis }}</p>
           <p v-if="row.bucket!=='deviation'"><b>还需确认　</b>{{ row.assessment.limitation }}</p>
           <p><b>建议　</b>{{ row.assessment.recommendation }}</p>
           <details>
@@ -123,13 +137,12 @@ async function decide(id:string,verdict:string) {
             <p v-if="row.partial_scope">主文件为节选，当前工作项只含第 {{ row.scope[0].start }}–{{ row.scope[0].end }} 行。</p>
             <p v-if="row.auxiliary_excerpts">另有 {{ row.auxiliary_excerpts }} 份辅助节选，引用位置已经核对，关联性仍需人工检查。</p>
             <p>结论边界　{{ row.assessment.limitation }}</p>
-            <p v-if="row.receipt && row.challenge">独立复核　{{ row.challenge.counterpoint }}</p>
-            <p v-else>没有可核实的独立复核意见。</p>
+            <p v-if="row.receipt && row.challenge">复核引用　{{ row.challenge.references.join('、') }}</p>
             <p v-if="row.before_recovery">已重新复核。原记录请见完整导出。</p>
             <p v-if="row.assessment.related_note">关联说明　{{ row.assessment.related_note }}</p>
             <el-button @click="show(row.id)">{{ evidence[row.id]?'收起源码':'加载引用源码' }}</el-button>
             <p v-for="(ref,key) of row.evidence" :key="key">
-              {{ row.location?.primary_refs.includes(key)?'初审主文件':key.startsWith('C')?'补充材料 · 关联需核对':'其他引用' }} · {{ ref.path }}:{{ ref.line }}
+              {{ key }} · {{ row.location?.primary_refs.includes(key)?'初审主文件':key.startsWith('C')?'补充材料 · 关联需核对':'其他引用' }} · {{ ref.path }}:{{ ref.line }}
               <code v-if="evidence[row.id]">{{ evidence[row.id][key] }}</code>
             </p>
           </details>
@@ -169,7 +182,7 @@ async function decide(id:string,verdict:string) {
 details,.list-item{margin-block:10px;scroll-margin-top:90px}
 summary,button{cursor:pointer}
 button{color:inherit}
-.chip{background:var(--tint);padding:4px 9px;border-radius:6px}
+.score{font-variant-numeric:tabular-nums}.score strong{font-size:17px;color:var(--primary)}.score-note{font-size:13px;line-height:1.6}.opinion{background:var(--tint);border-inline-start:3px solid var(--primary);padding:10px 14px;border-radius:4px}.chip{background:var(--tint);padding:4px 9px;border-radius:6px}
 .deviation,.disputed{color:var(--warn)}
 code{display:block;white-space:pre-wrap;background:var(--tint);padding:8px}
 h3{font-size:16px;line-height:1.6}

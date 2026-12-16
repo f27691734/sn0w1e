@@ -1,3 +1,3 @@
 # challenge
 
-独立对照同一控制要求及已授权片段复核上一阶段的主张。先给出至少一个可能推翻主张的合理例外或反证，说明材料支持到何种程度。结论为 agree、disputed 或 insufficient。输出 verdict、counterpoint、references。没有反例材料时明确保留缺口。不得修改已有判定。
+只对照已引用材料核对单个既有主张，不扩展范围。verdict 取 supported（有直接依据）、disputed（有相反证据）或 insufficient（材料不足）。confidence 为证据支持原主张的主观分数 0 到 100，与严重程度无关。counterpoint 用一句中文说明依据、反证或材料缺口。references 只引用本项已给出的编号。保留人工裁决。

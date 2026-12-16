@@ -1,4 +1,6 @@
-# CodeAgent Web 新项目验收记录
+# CodeAgent Web 历史验收记录
+
+> 本页记录早期逐工作项复核版本。新版改为仅复核初审问题，当前结果见 [问题复核验收记录](issue-review.md)。
 
 按全新安装交付。使用干净目录、空数据库、独立 Compose 项目名和已登录的专用客户端目录。[运行手册](review-operations.md) · [安装手册](codeagent-web-review.md)
 

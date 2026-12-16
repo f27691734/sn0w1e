@@ -22,7 +22,6 @@ MOCK = {
     "profile": {"summary": "模拟项目画像", "unknowns": ["模拟运行未调用模型"]},
     "boundaries": {"boundaries": [], "assumptions": [], "unknowns": ["模拟未建立设计判断"]},
     "plan": {"notes": [], "gaps": []},
-    "reflection": {"themes": [], "gaps": []},
 }
 
 
@@ -59,10 +58,7 @@ def args_for(job, scope, state):
         return {"profile": state["documents"]["profile"], "boundaries": state["documents"]["boundaries"],
                 "controls": [{"id": c.id, "rule": c.rule, "title": c.title, "requirement": c.requirement}
                              for c in scope.controls]}
-    return {"outcomes": [{"id": k, "status": disposition(v),
-                          "limitation": (v.get("assessment") or {}).get("limitation"),
-                          "counterpoint": (v.get("challenge") or {}).get("counterpoint")}
-                         for k, v in state["items"].items()]}
+    raise ReviewError("invalid_stage")
 
 
 def disposition(item):
@@ -71,9 +67,9 @@ def disposition(item):
         return "simulated"
     if not a:
         return "unavailable"
-    if not c or c["verdict"] != "agree":
-        return "uncertain"
-    return a["verdict"]
+    if a["verdict"] == "conforms":
+        return "conforms"
+    return "deviation" if c and c["verdict"] == "supported" else "uncertain"
 
 
 def work_unit(job, storage, gateway):
@@ -102,7 +98,10 @@ def work_unit(job, storage, gateway):
         state["documents"][stage] = call(stage, state["inventory"])
         state["receipts"] += receipt_count
         return state, next_stage, "queued" if scope else "awaiting_scope"
-    if stage in {"boundaries", "plan", "reflection"}:
+    if stage == "reflection":
+        count = sum(bool(v.get("challenge")) for v in state["items"].values())
+        state["documents"][stage] = {"themes": [f"已收到 {count} 条问题复核意见。"], "gaps": []}
+    elif stage in {"boundaries", "plan"}:
         state["documents"][stage] = call(stage, args_for(job, scope, state))
     elif stage in {"assess", "challenge"}:
         for control in scope.controls:
@@ -110,6 +109,8 @@ def work_unit(job, storage, gateway):
             if stage in item or stage + "_error" in item:
                 continue
             if stage == "challenge" and "assessment" not in item and not item.get("simulation"):
+                continue
+            if stage == "challenge" and item.get("assessment", {}).get("verdict") == "conforms":
                 continue
             key = "assessment" if stage == "assess" else "challenge"
             if key in item:
@@ -125,7 +126,9 @@ def work_unit(job, storage, gateway):
                 data = {"requirement": control.requirement, "guidance": clause(control.rule),
                         "lines": {k: v["text"] for k, v in evidence.items()}}
                 if stage == "challenge":
-                    data["claim"] = item["assessment"]
+                    data["claim"] = {k: item["assessment"][k] for k in ("basis", "limitation")}
+                    evidence = {k: evidence[k] for k in item["assessment"]["references"]}
+                    data["lines"] = {k: v["text"] for k, v in evidence.items()}
                 outcome = call(stage, data, set(evidence))
                 item[key] = outcome
                 item.setdefault("evidence", {}).update({

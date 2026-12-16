@@ -7,7 +7,7 @@ from .archive import ReviewError
 
 ROOT = Path(__file__).with_name("prompts")
 COMPACT = ROOT / "concise"
-EDITION = "concise-1"
+EDITION = "review-2"
 LEGACY = "original"
 
 
@@ -61,6 +61,10 @@ def instructions(name):
 
 
 def compose(name, model, data, purpose, edition):
+    if name == "project_challenge" and data.get("observations"):
+        # Internal identifiers are recorded for operators, never needed in the model payload.
+        data = {"observations": [{k: v for k, v in row.items() if k != "finding_id"}
+                                 for row in data["observations"]]}
     if edition == EDITION and name.startswith("project_"):
         parts = instructions(name)
         parts["schema"] = contract(model)

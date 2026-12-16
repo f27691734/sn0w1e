@@ -35,6 +35,7 @@ def bundle(dest, compose, license_file):
         shutil.copyfile(ROOT / "scripts/storage-code-review.sh", staging / "storage.sh")
         shutil.copyfile(ROOT / "scripts/review-eval.py", staging / "review-eval.py")
         shutil.copyfile(ROOT / "docs/review-operations.md", staging / "operations.md")
+        shutil.copyfile(ROOT / "docs/issue-review.md", staging / "issue-review.md")
         (staging / "docker-compose.version.txt").write_text(
             "Docker Compose v2.24.7 for Linux x86_64\n"
             "https://github.com/docker/compose/releases/tag/v2.24.7\n"
@@ -46,14 +47,14 @@ def bundle(dest, compose, license_file):
         services.pop("scanner-worker")
         for name in BACKEND_SERVICES:
             service = services[name]
-            service["image"] = "${REVIEW_BACKEND_IMAGE:-ai-security-audit-backend:offline-42b1d76f3038}"
+            service["image"] = "${REVIEW_BACKEND_IMAGE:-ai-security-audit-backend:offline-b5a77fa18703}"
             service.pop("build", None)
             service.setdefault("volumes", []).extend([
                 "./backend/app:/app/app:ro",
                 "./backend/alembic:/app/alembic:ro",
                 "./backend/sn0w1e_runtime/skills:/app/sn0w1e_runtime/skills:ro",
             ])
-        services["frontend"]["image"] = "${REVIEW_FRONTEND_IMAGE:-ai-security-audit-frontend:offline-42b1d76f3038}"
+        services["frontend"]["image"] = "${REVIEW_FRONTEND_IMAGE:-ai-security-audit-frontend:offline-b5a77fa18703}"
         services["frontend"].pop("build", None)
         services["frontend"]["volumes"] = [
             "./frontend/dist:/usr/share/nginx/html:ro",
@@ -71,8 +72,8 @@ def bundle(dest, compose, license_file):
             service["pull_policy"] = "never"
         config.pop("volumes", None)
         for name, default in (
-            ("postgres", "ai-security-audit-postgres:offline-42b1d76f3038"),
-            ("redis", "ai-security-audit-redis:offline-42b1d76f3038"),
+            ("postgres", "ai-security-audit-postgres:offline-b5a77fa18703"),
+            ("redis", "ai-security-audit-redis:offline-b5a77fa18703"),
         ):
             services[name]["image"] = "${REVIEW_" + name.upper() + "_IMAGE:-" + default + "}"
         (staging / "compose.yaml").write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))

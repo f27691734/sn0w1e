@@ -46,14 +46,14 @@ def test_retry_updates_existing_row_and_keeps_human_history(environment):
     assert api.post(retry).status_code == 409
     model = ProjectModel()
     drain(factory, storage, model)
-    assert [k for k, _ in model.calls] == ["project_challenge", "project_reflection"]
+    assert [k for k, _ in model.calls] == ["project_challenge"]
     new = api.get(url + "/report").json()
     updated, = new["findings"]
     assert updated["id"] == row["id"] and updated["bucket"] == "deviation"
     assert updated["history"][0]["nature"] == "standard" and updated["before_recovery"]
     assert new["distribution"]["human_seconds"] == 42
     assert new["distribution"]["confirmed_security"] == 0
-    assert new["progress"]["challenged"] == new["progress"]["total"]
+    assert new["progress"]["challenged"] == new["progress"]["review"]["required_units"] == 1
     assert api.post(retry).status_code == 409
     assert api.get(url + "/findings?q=SERVER.PY&manual=confirmed&nature=standard").json()["data"]["items"] == [updated]
     assert api.get(PATH + "/jobs?q=multi&terminal=true").json()["data"][0]["status"] == "completed"
@@ -107,6 +107,10 @@ def test_historical_distribution_and_cross_page_filters(environment):
         for i in range(1,36):
             value = deepcopy(sample.result)
             value["title"] = "记录" + str(i)
+            if i >= 30:
+                value.update(challenge=None, review_error="deadline")
+            elif i >= 12:
+                value["challenge"]["verdict"] = "insufficient"
             db.add(ProjectFinding(id=str(uuid4()), job_id=sample.job_id, result=value,
                                   disposition="deviation" if i < 12 else "uncertain",
                                   unit_id=sample.unit_id if i < 30 else units[0].id))
@@ -159,7 +163,7 @@ def test_upload_pins_versions(environment,monkeypatch):
     api, factory, storage = environment
     monkeypatch.setenv('REVIEW_PROMPTS', 'original')
     url=start(api)
-    monkeypatch.setenv('REVIEW_PROMPTS', 'concise-1')
+    monkeypatch.setenv('REVIEW_PROMPTS', 'review-2')
     assert run_once(factory,storage,ProjectModel())
     assert api.get(url).json()["data"]["versions"] == versions(True,'original')
     assert versions(True,prompting.EDITION)["schemas"].keys() == versions(True,prompting.EDITION)["prompts"].keys()
@@ -178,7 +182,7 @@ def test_malformed_returns(answer,err):
 
 def test_all_stage_contracts_keep_fields_and_shrink_fixed_prefix():
     from app.code_review.gateway import PROJECT_SCHEMAS, PURPOSE
-    assert len(PROJECT_SCHEMAS) == 6
+    assert len(PROJECT_SCHEMAS) == 5
     for name, model in PROJECT_SCHEMAS.items():
         raw, _ = prompting.compose(name, model, {}, PURPOSE, prompting.LEGACY)
         concise, parts = prompting.compose(name, model, {}, PURPOSE, prompting.EDITION)
@@ -218,7 +222,7 @@ def test_cancellation_rejects_late_receipt(environment,monkeypatch):
     assert api.get(url+"/runtime").json()["data"]["total"]["cancelled"]==1
 
 
-@pytest.mark.parametrize("edition",["original","concise-1"])
+@pytest.mark.parametrize("edition",["original","review-2"])
 @pytest.mark.parametrize("scenario",["normal","empty","disputed","insufficient","broken","missing"])
 def test_equivalent_project_receipts(environment, monkeypatch, edition, scenario):
     api,factory,storage=environment
@@ -243,7 +247,7 @@ def test_equivalent_project_receipts(environment, monkeypatch, edition, scenario
             if scenario in ("disputed","insufficient"):
                 result["decisions"][0]["verdict"]=scenario
             if scenario=="missing":
-                del result["coverage"]
+                del result["decisions"][0]["confidence"]
         return {"session":"fixed","answer":json.dumps(result,ensure_ascii=False)}
     monkeypatch.setattr(a,"call",request)
     drain(factory,storage,a)

@@ -1,6 +1,6 @@
 # CodeAgent Web 架构
 
-适用版本 `22c541288b80`。这里描述新建页面的「自动规划」。历史三阶段运行时见 [Security Agent 归档](security-agent/README.md)，测试结果见[交接记录](project-status.md)。
+适用版本 `review-2`。见[问题复核契约与验收](issue-review.md)。这里描述新建页面的「自动规划」。历史三阶段运行时见 [Security Agent 归档](security-agent/README.md)，测试结果见[交接记录](project-status.md)。
 
 ## 请求如何走完一轮
 
@@ -24,7 +24,7 @@ flowchart LR
 
 ## 阶段与数据边界
 
-[run_project_unit](../backend/app/code_review/project.py) 定义 8 个阶段。[阶段提示词](../backend/app/code_review/prompts/) 与 [Pydantic 契约](../backend/app/code_review/contracts.py) 配合使用。项目模式有 6 个 `project_*.md` 提示词。分段与最终报表由程序完成。
+[run_project_unit](../backend/app/code_review/project.py) 定义 8 个阶段。[阶段提示词](../backend/app/code_review/prompts/) 与 [Pydantic 契约](../backend/app/code_review/contracts.py) 配合使用。项目模式调用画像、边界、计划、初审和问题复核五种提示词。分段、汇总与最终报表由程序完成。
 
 | 阶段 | 当前行为 | 数据与限制 |
 | --- | --- | --- |
@@ -33,18 +33,18 @@ flowchart LR
 | `plan` 审阅计划 | 每批最多 16 个模块，组合基础条款和选定条款族 | 结构校验持续失败时可回落到基础条款，并记录专项缺口 |
 | `prepare` 生成工作项 | 读取合格文件、复核哈希并按行切分 | 每项最多 120 行，按序列化估算约 16,000 字节，文件数和工作项数分开统计 |
 | `assess` 初审 | 给定当前片段、有限辅助材料、画像和选定条款 | 校验条款集合及引用归属。记录限制和证据，不能推定运行影响 |
-| `challenge` 独立复核 | 在新会话中复用对应材料，逐条检查初判及覆盖情况 | 全项目初审出队后开始。复核可标注缺口，不能直接新增初判以外的独立观察项 |
-| `reflection` 归并与反思 | 汇总文件、条款和结论计数，附最多 24 条样本 | 归并为建议，失败可记录缺口并保留已有结果，不能覆盖人工决定 |
+| `challenge` 问题复核 | [仅取已提出的问题和引用行](../backend/app/code_review/second_opinion.py)，同模块合批 | 初审出队后开始。无问题不调用。[逐条验证回执](../backend/app/code_review/receipts.py)和置信度 |
+| `reflection` 结果汇总 | 程序统计已入账的每条意见 | 区分证据判断和技术失败，不调用模型 |
 | `report` 报告 | 生成审阅摘要和规范覆盖统计 | 进入 `completed` 或 `partial`。授权用户可查看、追加审核记录并导出 JSON |
 
 **知识加载。** [gateway.rules](../backend/app/code_review/gateway.py) 从 [SKILL.md](../backend/sn0w1e_runtime/skills/secure-code-review/SKILL.md) 提取了 65 条唯一编号、11 个编号前缀，归入 10 个主题领域。计划使用条款族和 4 条基础约定。实际请求携带选中条款行，不会自动注入整份手册、示例和所有补充说明。条款数量不能代替实测质量。
 
-**证据。** `peer_evidence` 最多从同模块和首个相关模块各取一个其他合格文件，按路径排序，限开头 32 行及约 1,800 字节。独立会话仍会看到初判，材料相关性和判断质量需人工确认。当前路径没有全仓调用图、完整 Git 历史分析或任意文件访问能力。
+**证据。** `peer_evidence` 最多从同模块和首个相关模块各取一个其他合格文件，按路径排序，限开头 32 行及约 1,800 字节。复核只看到初审记录的主张、要求、依据、限制和已引用行，不发送初审判定标签、建议和人工决定。当前路径没有全仓调用图、完整 Git 历史分析或任意文件访问能力。
 
 ## 运行时与故障处理
 
 - [archive.py](../backend/app/code_review/archive.py) 限制 ZIP 内容与路径，[project.py](../backend/app/code_review/project.py) 复核文件快照。上传最大 32 MiB，解包内容最大 1 GiB，最多 100,000 个条目（含目录），单文件最大 2 MiB。支持指定扩展名的 UTF-8 Java、XML、Python、C/C++、Go 文件。未支持、空文件、受阻和模拟结果分别计数。
-- [workflow.claim_unit / run_once](../backend/app/code_review/workflow.py) 使用项目租约和认领标识。在同一事务提交有效回执与检查点，取消或换主后的旧回执不能写回。租约过期进入 `interrupted`。恢复接口接受 `failed`、`interrupted`、`cancelled`。`partial` 属于可读终态，当前没有逐项补跑按钮。
+- [workflow.claim_unit / run_once](../backend/app/code_review/workflow.py) 使用项目租约和认领标识。在同一事务提交有效回执与检查点，取消或换主后的旧回执不能写回。租约过期进入 `interrupted`。恢复接口接受 `failed`、`interrupted`、`cancelled`。`partial` 属于可读终态，可对可恢复的技术异常单项或批量重试。
 - [CodeAgent.stage](../backend/app/code_review/gateway.py) 组装阶段提示、Schema 和材料。首次调用新会话，格式或引用校验失败时在原会话纠正一次。技能和提示词摘要用于检查恢复时的版本一致性。回执数只在成功提交步骤后累加，不代表 CLI 尝试总数或模型请求数。
 - [web_bridge.py](../backend/sn0w1e_runtime/web_bridge.py) 在内部端口 8091 接收请求。单实例忙时返回 503。单次调用上限 600 秒，480 秒无有效进展可报 `no_progress`。登录卷可用空间低于 1 GiB 时触发保护。见 [进程控制](../backend/sn0w1e_runtime/process.py) 和 [事件解析](../backend/sn0w1e_runtime/protocol.py)。
 - [probe.exchange](../backend/sn0w1e_runtime/probe.py) 以非 root 身份启动外部 CLI，禁用工具，通过标准输入提交材料，接收结构化事件。未显式指定模型及推理强度。内部客户端登录、网页操作员令牌、服务间密钥三者用途不同。不要把凭据或报告提交到 Git。
@@ -58,7 +58,8 @@ flowchart LR
 | `code_review_jobs` | 任务归属、快照摘要、阶段、状态、租约和检查点 |
 | `code_review_modules` / `code_review_files` | 分组计划、资产状态、字节数、原因与摘要 |
 | `code_review_units` | 起止行、初审、复核和缺口 |
-| `code_review_findings` | 审阅结果及引用，独立复核有异议时保留待核实状态 |
+| `code_review_findings` | 初审问题、引用、复核意见、置信度与恢复状态 |
+| `code_review_calls` | 按尝试记录耗时和批量信息，见[迁移 0020](../backend/alembic/versions/0020_review_diagnostics.py) |
 | `code_review_decisions` | 追加式人工裁决历史与可选 CVSS 3.1 基础评分 |
 
-[详情页](../frontend/src/pages/CodeReviewJob.vue) 轮询任务与覆盖。项目终态后加载报告。后端 [decide](../backend/app/code_review/api.py) 检查权限、任务归属和结论类型。仅真实任务的 `deviation` / `uncertain` 支持人工处理。`confirmed` 可附向量，经 [计算器](../backend/app/security_agent/phase3/cvss.py) 计算评分。`false_positive`、`needs_info`、`pending` 分别表示误报、补证、重新打开。`export_report` 流式导出 JSON，含计划、工作项、结论和历史。旧平台的其他导出格式没有自动接入这条链路。
+[详情页](../frontend/src/pages/CodeReviewJob.vue) 轮询任务与覆盖。初审提交后即可查看问题，终态后可人工审核。后端 [decide](../backend/app/code_review/api.py) 检查权限、任务归属和结论类型。仅真实任务的 `deviation` / `uncertain` 支持人工处理。`confirmed` 可附向量，经 [计算器](../backend/app/security_agent/phase3/cvss.py) 计算评分。`false_positive`、`needs_info`、`pending` 分别表示误报、补证、重新打开。`export_report` 流式导出 JSON，含计划、工作项、结论和历史。旧平台的其他导出格式没有自动接入这条链路。

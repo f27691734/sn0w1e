@@ -14,18 +14,19 @@ from pydantic import ValidationError
 
 from .archive import ReviewError
 from . import prompting
+from .receipts import check_batch, BatchError, correction
 from .telemetry import Attempt, sanitize
 from .contracts import (
     Assessment, Boundaries, Challenge, Plan, Profile, ProjectAssessment,
-    ProjectChallenge, ProjectPlan, Reflection,
+    ProjectChallenge, ProjectPlan,
 )
 
 PROMPTS = Path(__file__).with_name("prompts")
 SCHEMAS = dict(profile=Profile, boundaries=Boundaries, plan=Plan, assess=Assessment,
-               challenge=Challenge, reflection=Reflection)
+               challenge=Challenge)
 PROJECT_SCHEMAS = dict(project_profile=Profile, project_boundaries=Boundaries,
                        project_plan=ProjectPlan, project_assess=ProjectAssessment,
-                       project_challenge=ProjectChallenge, project_reflection=Reflection)
+                       project_challenge=ProjectChallenge)
 MAX_PROMPT = 63_000
 CALL_SECONDS = 600
 LEASE_SECONDS = 3 * (CALL_SECONDS + 20) + 60
@@ -93,6 +94,8 @@ def parse(stage, answer, refs, data=None):
             raise ValueError
         payload = json.loads(fenced[1] if fenced else answer[left:right+1],
                              object_pairs_hook=duplicate_free)
+        if stage == "project_challenge":
+            return check_batch(payload, data)
         record = schema.model_validate(payload).model_dump()
     except (ValidationError, ValueError, RecursionError) as exc:
         err = "invalid_json"
@@ -130,11 +133,6 @@ def parse(stage, answer, refs, data=None):
                 raise ReviewError("invalid_primary_reference")
             if not any(ref.startswith("L") for ref in observation["references"]):
                 raise ReviewError("missing_primary_reference")
-    elif stage == "project_challenge":
-        received = [row["observation"] for row in record["decisions"]]
-        if sorted(received) != list(range(1, len(data["observations"]) + 1)):
-            raise ReviewError("challenge_observation_set")
-        citations = [record["references"], *[row["references"] for row in record["decisions"]]]
     elif refs is not None:
         citations = [record["references"]]
     for cited in citations:
@@ -224,9 +222,14 @@ class CodeAgent:
         logical_call = str(uuid4())
         session = None
         retried = corrected = False
+        batch = name == "project_challenge"
+        saved = []
         for number in range(1, 4):
             metrics = {"call": logical_call, "attempt": number, "edition": self.edition, "prompt_bytes": len(prompt.encode()),
                        "parts": {k: len(v.encode()) for k, v in parts.items()}}
+            if batch:
+                metrics["batch_size"] = len(data["observations"])
+                metrics["finding_ids"] = [v["finding_id"] for v in data["observations"] if "finding_id" in v]
             if self.factory:
                 self.attempt = Attempt(self.factory, self.job, name, self.unit,
                                        "correction" if corrected else "retry" if retried else "request", metrics)
@@ -242,7 +245,17 @@ class CodeAgent:
                     result = parse(name, answer, refs, data)
                 except ReviewError as invalid:
                     error = "contract_" + str(invalid)
-                    if corrected:
+                    if batch:
+                        errors = {o["observation"]: error for o in data["observations"]}
+                        if isinstance(invalid, BatchError):
+                            saved.extend(invalid.good)
+                            errors = invalid.errors
+                        metrics["accepted"] = len(data["observations"]) - len(errors)
+                        if corrected:
+                            raise BatchError(saved, errors) from None
+                        data = {"observations": [o for o in data["observations"]
+                                                 if o["observation"] in errors]}
+                    elif corrected:
                         raise ReviewError(error) from None
                     session = response["session"]
                     corrected = True
@@ -254,16 +267,21 @@ class CodeAgent:
                     elif name == "project_assess":
                         fix += "\n条款 " + ", ".join(data["controls"])
                     elif name == "project_challenge":
-                        fix += f"\n保留初判的 {len(data['observations'])} 个编号。"
+                        fix = correction(data, errors)
                     parts = {"repair": fix, "schema": parts["schema"]}
                     prompt = "\n".join(parts.values())
                     continue
+                if batch:
+                    metrics["accepted"] = len(result["decisions"])
+                    result["decisions"] = saved + result["decisions"]
                 error = None
                 if self.attempt:
                     self.committed.append(self.attempt.id)
                 return result, 2 if corrected and not name.startswith("project_") else 1
             except ReviewError as exc:
-                error = str(exc)
+                error = next(iter(exc.errors.values())) if isinstance(exc, BatchError) else str(exc)
+                if saved and error in {"deadline", "no_progress", "bridge_answer_limit"}:
+                    raise BatchError(saved, {o["observation"]: error for o in data["observations"]}) from None
                 # Only replay requests known to have failed before CLI dispatch.
                 if not retried and error in {"codeagent_busy", "codeagent_connect_failed", "rate_limited"}:
                     retried = True

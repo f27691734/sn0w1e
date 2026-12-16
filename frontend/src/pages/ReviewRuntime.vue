@@ -17,6 +17,11 @@ const active=computed(()=>['running','queued'].includes(props.job.status))
 const allowed=computed(()=>props.job.status==='partial'&&!props.job.simulation&&access.role!=='reader')
 const current=computed(()=>metrics.value?.items.find(c=>c.status==='running'))
 const totals=computed(()=>metrics.value?.total)
+const reviewShare=computed(()=>{
+  const elapsed=totals.value?.elapsed_ms
+  const review=metrics.value?.stages.project_challenge?.elapsed_ms ?? 0
+  return elapsed ? (100*review/elapsed).toFixed(1)+'%' : '—'
+})
 const label=(s:string)=>stages[s.replace(/^project_/,'')]||s
 const seconds=(n?:number)=>n==null||!Number.isFinite(n)?'未知':(n/1000).toFixed(1)+' s'
 const length=(n:number)=>Math.floor(Math.max(0,n)/60)+' 分 '+Math.floor(Math.max(0,n)%60)+' 秒'
@@ -56,11 +61,21 @@ onUnmounted(()=>clearInterval(timer))
     <div class="stage-meter" aria-hidden="true"><i v-for="(_,i) of job.stages" :key="i" :class="{done:i<running || (i===running && ['completed','partial'].includes(job.status)),current:active && i===running}"/></div>
     <p>{{ progress.summaries[job.stage] }}</p>
     <div v-if="progress.total" class="line">
-      <b>工作项 {{ progress.total }}</b><span>初审回执 {{ progress.assessed }}</span>
-      <span>复核回执 {{ progress.challenged }}</span><span>等待初审 {{ progress.states.queued||0 }}</span>
-      <span>等待复核 {{ progress.states.assessed||0 }}</span>
-      <span class="warn">受阻 {{ progress.states.blocked||0 }} · 待补证 {{ progress.states.needs_info||0 }}</span>
+      <b>初审 {{ progress.assessed }} / {{ progress.total }} 个工作项</b>
+      <span>等待初审 {{ progress.states.queued||0 }}</span>
+      <span>材料有缺口 {{ progress.coverage_gaps }}</span>
+      <span v-if="progress.review">无需复核 {{ progress.review.not_required_units }} 个工作项</span>
     </div>
+    <div v-if="progress.review" class="line">
+      <b>问题复核 {{ progress.review.completed }} / {{ progress.review.issues }} 条</b>
+      <span>等待复核 {{ progress.review.pending }}</span>
+      <span class="warn" v-if="progress.review.blocked">复核受阻 {{ progress.review.blocked }} 条</span>
+      <span v-if="progress.states.blocked">技术受阻 {{ progress.states.blocked }} 个工作项</span>
+      <span v-if="metrics?.stages.project_challenge">复核请求 {{ metrics.stages.project_challenge.logical_requests }} 批 · 含纠正共 {{ metrics.stages.project_challenge.attempts }} 次调用</span>
+    </div>
+    <p v-if="totals?.elapsed_ms && job.stage !== 'assess' && (metrics?.stages.project_challenge || !active)">
+      问题复核 {{ seconds(metrics?.stages.project_challenge?.elapsed_ms ?? 0) }} · 占已记录调用耗时 {{ reviewShare }}（含重试和纠正）
+    </p>
     <details>
       <summary>各阶段摘要 · {{ job.edition }} · 归档编码 {{ job.encoding }}</summary>
       <p v-if="job.knowledge">条款来源 {{ job.knowledge.source }} · {{ job.knowledge.version || '版本未知' }} · 回归集 {{ job.knowledge.sample_suite }}</p>
@@ -94,6 +109,7 @@ onUnmounted(()=>clearInterval(timer))
       <details v-for="c of metrics.items" :key="c.id">
         <summary>#{{ c.metrics.sequence }} · {{ label(c.stage) }} · {{ c.kind }} · {{ explain(c.error)||c.status }} · {{ seconds(c.elapsed_ms) }}</summary>
         <p>{{ new Date(c.started*1000).toLocaleString() }} · {{ c.id }} · 工作项 {{ c.unit_id||'阶段调用' }}</p>
+        <p v-if="c.metrics.batch_size">本批 {{ c.metrics.batch_size }} 条问题，校验通过 {{ c.metrics.accepted??'尚未返回' }}</p>
         <p>首个事件 {{ seconds(Number(c.metrics.first_event_ms??NaN)) }} · 首段文本 {{ c.metrics.first_text_ms==null?'未知':seconds(Number(c.metrics.first_text_ms)) }} · 可见字符 {{ c.metrics.visible_chars??'未知' }} · 提示词 {{ c.metrics.prompt_bytes }} B</p>
         <p>CLI {{ c.metrics.cli_version||'未知' }} · 模型 {{ c.metrics.model||'未知' }} · 推理强度 {{ c.metrics.effort||'未知' }} · 模型输出上限未知</p>
         <p v-if="c.metrics.free_bytes">登录目录所在盘剩余 {{ Math.round(Number(c.metrics.free_bytes)/1048576) }} MiB · 保留 {{ metrics.limits.min_free_mb }} MiB</p>

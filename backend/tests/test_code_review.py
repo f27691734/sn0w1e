@@ -43,7 +43,7 @@ class Model:
             "plan": {"notes": ["核对字段限制"], "gaps": []},
             "assess": {"verdict": "deviation", "basis": "原字段进入日志", "recommendation": "只记录固定事件",
                        "limitation": "未验证落盘", "references": ["E1_2"]},
-            "challenge": {"verdict": self.challenge, "counterpoint": "部署侧过滤情况未知",
+            "challenge": {"verdict": self.challenge, "confidence": 55, "counterpoint": "部署侧过滤情况未知",
                           "references": ["E1_2"]},
             "reflection": {"themes": ["核对配置"], "gaps": []},
         }
@@ -106,8 +106,8 @@ def test_web_to_codeagent_to_human(environment):
     drain(factory, storage, model)
     report = client.get(path).json()["data"]
     assert report["status"] == "completed"
-    assert report["receipts"] == 6
-    assert [k for k, _ in model.calls] == ["profile", "boundaries", "plan", "assess", "challenge", "reflection"]
+    assert report["receipts"] == 5
+    assert [k for k, _ in model.calls] == ["profile", "boundaries", "plan", "assess", "challenge"]
     assert "private-marker" not in repr(model.calls)
     record = report["controls"][0]
     assert record["disposition"] == "uncertain"
@@ -171,7 +171,7 @@ def test_item_failure_preserves_other_controls(environment):
                 raise ReviewError("contract_invalid_evidence_reference")
             return super().stage(name, inputs, refs)
 
-    model = RejectOne(challenge="agree")
+    model = RejectOne(challenge="supported")
     drain(factory, storage, model)
     second = {**SPEC["controls"][0], "id": "other", "requirement": "第二条约定"}
     assert client.post(path + "/scope", json={**SPEC, "controls": SPEC["controls"] + [second]}).status_code == 202
@@ -245,7 +245,7 @@ def test_zip_paths_survive_upload_and_evidence(environment, entry, scope_path, e
         archive.writestr("./", "")
         archive.writestr(entry, "# review\nlog.info(label)\n")
     path = upload(client, zip_data=data.getvalue())
-    model = Model("agree")
+    model = Model("supported")
     drain(factory, storage, model)
     assert client.get(path).json()["data"]["status"] == "awaiting_scope"
     spec = {**SPEC, "controls": [{**SPEC["controls"][0], "scope": [
@@ -348,13 +348,11 @@ class ProjectModel:
             output = {"checked": list(inputs["controls"]), "observations": observations,
                       "limitation": "仅核对当前片段", "incomplete": False}
         if name == "project_challenge":
-            output = {"coverage": "agree", "counterpoint": "限于选段",
-                      "references": [next(iter(inputs["lines"]))],
-                      "decisions": [
-                          {"observation": i, "verdict": "agree", "counterpoint": "规范已核对",
-                           "references": o["references"]}
-                          for i, o in enumerate(inputs["observations"], 1)
-                      ]}
+            output = {"decisions": [
+                {"observation": o["observation"], "verdict": "supported", "confidence": 87,
+                 "counterpoint": "规范已核对", "references": list(o["evidence"])}
+                for o in inputs["observations"]
+            ]}
         return parse(name, json.dumps(output), refs, inputs), 1
 
 
@@ -376,6 +374,10 @@ def test_auto_project_upload_through_review_and_export(environment):
     job = api.get(path).json()["data"]
     assert job["status"] == "completed", job
     assert job["mode"] == "project"
+    assert sum(k=="project_challenge" for k, _ in agent.calls) == 1
+    assert all(k!="project_reflection" for k, _ in agent.calls)
+    assert job["progress"]["review"] == dict(required_units=1, not_required_units=3,
+                                             issues=1, completed=1, pending=0, blocked=0)
     assert job["documents"]["plan"]["planned_modules"] == 3
     assert job["coverage"]["files"]["reviewed"] == 3
     assert job["coverage"]["files"]["excluded"] == 2
@@ -454,6 +456,6 @@ def test_auto_project_advisory_contract_failure_keeps_report(environment):
     assert job["status"] == "partial"
     assert job["coverage"]["files"]["reviewed"] == 3
     assert job["documents"]["limitations"]["gaps"] == [
-        "plan: contract_invalid_json", "reflection: contract_invalid_json"
+        "plan: contract_invalid_json"
     ]
     assert api.get(path + "/report").status_code == 200

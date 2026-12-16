@@ -20,7 +20,7 @@ const input=ref<HTMLInputElement>()
 const stages=[
   { title:'项目画像', desc:'读取 ZIP 文件清单与语言线索', icon:ScanSearch },
   { title:'范围与计划', desc:'按模块和信任边界组织审阅任务', icon:Network },
-  { title:'CodeAgent 审阅', desc:'按任务核对源码，独立复核并生成报告', icon:CodeXml }
+  { title:'CodeAgent 审阅', desc:'逐项初审，仅复核已提出的问题，再由人工确认', icon:CodeXml }
 ]
 const modes=[{id:'model',name:'AI 分析',icon:Sparkles},{id:'simulation',name:'模拟运行',icon:FlaskConical}] as const
 function choose(files:FileList|null){
