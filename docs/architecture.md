@@ -47,7 +47,7 @@ flowchart LR
 - [workflow.claim_unit / run_once](../backend/app/code_review/workflow.py) 使用项目租约和认领标识。在同一事务提交有效回执与检查点，取消或换主后的旧回执不能写回。租约过期进入 `interrupted`。恢复接口接受 `failed`、`interrupted`、`cancelled`。`partial` 属于可读终态，可对可恢复的技术异常单项或批量重试。
 - [CodeAgent.stage](../backend/app/code_review/gateway.py) 组装阶段提示、Schema 和材料。首次调用新会话，格式或引用校验失败时在原会话纠正一次。技能和提示词摘要用于检查恢复时的版本一致性。回执数只在成功提交步骤后累加，不代表 CLI 尝试总数或模型请求数。
 - [web_bridge.py](../backend/sn0w1e_runtime/web_bridge.py) 在内部端口 8091 接收请求。单实例忙时返回 503。单次调用上限 600 秒，480 秒无有效进展可报 `no_progress`。登录卷可用空间低于 1 GiB 时触发保护。见 [进程控制](../backend/sn0w1e_runtime/process.py) 和 [事件解析](../backend/sn0w1e_runtime/protocol.py)。
-- [probe.exchange](../backend/sn0w1e_runtime/probe.py) 以非 root 身份启动外部 CLI，禁用工具，通过标准输入提交材料，接收结构化事件。未显式指定模型及推理强度。内部客户端登录、网页操作员令牌、服务间密钥三者用途不同。不要把凭据或报告提交到 Git。
+- [probe.exchange](../backend/sn0w1e_runtime/probe.py) 以非 root 身份启动外部 CLI，禁用工具，通过标准输入提交材料，接收结构化事件。未显式指定模型及推理强度。单人测试离线包由网关自动提供非管理身份。浏览器不持有令牌。CodeAgent 登录和服务间密钥独立保留。不要把凭据或报告提交到 Git。
 
 ## 持久化与人工审核
 

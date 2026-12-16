@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { LayoutDashboard, Plus, ListChecks, ClipboardCheck, Bug, Files, PanelLeft, Search, Moon, Sun, CircleHelp, LogOut, ChevronRight, X, Menu, ArrowRight } from '@lucide/vue'
+import { isAxiosError } from 'axios'
 import { identify, access, errorMessage } from './api'
 import { dark, preference } from './theme'
 
@@ -9,10 +10,19 @@ const ready = ref(false)
 const token = ref('')
 const error = ref('')
 const busy = ref(true)
+const requiresToken = ref(false)
+const automatic = ref(false)
 async function login(){
   busy.value = true
-  try { await identify(token.value.trim()); ready.value = true }
-  catch (e) { error.value=errorMessage(e) }
+  try {
+    const supplied = token.value.trim()
+    await identify(supplied)
+    automatic.value = !supplied && access.enabled
+    ready.value = true
+  } catch (e) {
+    requiresToken.value = isAxiosError(e) && e.response?.status === 401
+    error.value = errorMessage(e)
+  }
   finally { token.value=''; busy.value=false }
 }
 const route = useRoute()
@@ -61,11 +71,15 @@ watch(() => route.fullPath, (to, from) => {
       <img src="/mark.svg" width="42" alt="">
       <h1>AI Security Audit</h1>
       <p v-if="busy">正在连接工作台…</p>
-      <template v-else>
+      <template v-else-if="requiresToken">
         <p v-if="error" role="alert">{{ error }}</p>
         <el-input v-model="token" type="password" autocomplete="off" aria-label="操作员令牌" placeholder="操作员令牌"/>
         <p class="subtitle">仅保存在当前页面内存，刷新后需重新输入。</p>
         <el-button type="primary" native-type="submit">进入工作台 <ArrowRight/></el-button>
+      </template>
+      <template v-else>
+        <p role="alert">{{ error }}</p>
+        <el-button native-type="submit">重新连接</el-button>
       </template>
     </form>
   </main>
@@ -91,8 +105,9 @@ watch(() => route.fullPath, (to, from) => {
       </svg>
       <div class="account">
         <b>{{ access.name?.slice(0,1).toUpperCase() || '本' }}</b>
-        <span>{{ access.name || '本地工作区' }}<small>{{ access.enabled ? ({admin:'管理员',reader:'只读用户',operator:'操作员',local:'本地模式'})[access.role] : '未启用鉴权' }}</small></span>
-        <button v-if="access.enabled" class="icon-btn" aria-label="退出" title="退出" @click="logout"><LogOut/></button>
+        <span v-if="automatic">单人测试<small>免登录 · 可审核</small></span>
+        <span v-else>{{ access.name || '本地工作区' }}<small>{{ access.enabled ? ({admin:'管理员',reader:'只读用户',operator:'操作员',local:'本地模式'})[access.role] : '未启用鉴权' }}</small></span>
+        <button v-if="access.enabled && !automatic" class="icon-btn" aria-label="退出" title="退出" @click="logout"><LogOut/></button>
       </div>
     </aside>
     <div class="body-col">

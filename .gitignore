@@ -29,6 +29,8 @@ verification-operator-token.txt
 # Local CodeAgent authentication and Web review deployment artifacts
 .review-admin-token
 .review-admin-token.*
+.review-proxy.conf
+.review-proxy.conf.*
 .cac/
 sn0w1e-cac/
 /sn0w1e-web-review/

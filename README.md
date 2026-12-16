@@ -26,6 +26,8 @@
 
 准备 Linux amd64、Docker Engine、Python 3、Bash、手册列出的本地镜像及已登录的专用目录。应用 ZIP 附带独立 `docker-compose`、已构建的前端、后端和迁移。镜像和凭据由内网提供。首次安装按[部署手册](docs/codeagent-web-review.md)执行。
 
+单人测试离线包无需网页口令。远程测试时使用 `REVIEW_CLIENT_IP=测试电脑IPv4 bash start.sh /绝对路径/.cac`。未指定来源时，首次安装只绑定服务器回环地址。
+
 已部署时，可在含有 `compose.yaml` 和 `docker-compose` 的目录只读检查服务。默认端口为 8089。
 
 ```bash

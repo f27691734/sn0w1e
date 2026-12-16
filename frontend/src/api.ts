@@ -85,7 +85,7 @@ export const findingTypeLabels: Record<string, string> = {
   mock_standard: '规范检查演示', mock_finding: '漏洞挖掘演示',
 }
 
-const client = axios.create({ baseURL: '/api/v1', timeout: 30_000 })
+const client = axios.create({ baseURL: '/api/v1', timeout: 30_000, headers: { 'X-Review-Client': 'web' } })
 
 export async function get<T>(url: string, params?: Record<string, unknown>): Promise<T> {
   const response = await client.get<{ data: T }>(url, { params })

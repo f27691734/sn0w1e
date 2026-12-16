@@ -30,6 +30,7 @@ def bundle(dest, compose, license_file):
         staging.mkdir()
         shutil.copyfile(compose, staging / "docker-compose")
         shutil.copyfile(license_file, staging / "docker-compose.LICENSE")
+        shutil.copyfile(ROOT / "scripts/setup-review-access.py", staging / "setup-access.py")
         shutil.copyfile(ROOT / "scripts/setup-code-review.sh", staging / "setup.sh")
         shutil.copyfile(ROOT / "scripts/start-code-review.sh", staging / "start.sh")
         shutil.copyfile(ROOT / "scripts/storage-code-review.sh", staging / "storage.sh")
@@ -56,9 +57,12 @@ def bundle(dest, compose, license_file):
             ])
         services["frontend"]["image"] = "${REVIEW_FRONTEND_IMAGE:-ai-security-audit-frontend:offline-b5a77fa18703}"
         services["frontend"].pop("build", None)
+        services["backend"]["environment"]["AUDIT_ACCESS_POLICY"] = "${REVIEW_GATEWAY_POLICY:?Run bash setup.sh}"
+        services["frontend"]["labels"] = {"sn0w1e.review-client": "${REVIEW_CLIENT_IP:?Run bash setup.sh}"}
         services["frontend"]["volumes"] = [
             "./frontend/dist:/usr/share/nginx/html:ro",
-            "./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro",
+            {"type": "bind", "source": "./.review-proxy.conf",
+             "target": "/etc/nginx/conf.d/default.conf", "read_only": True, "bind": {"create_host_path": False}},
         ]
         local_data = {"uploads": "./data/uploads", "reports": "./data/reports",
                       "postgres-data": "./data/postgres", "redis-data": "./data/redis"}
@@ -81,7 +85,7 @@ def bundle(dest, compose, license_file):
             shutil.copytree(ROOT / path, staging / path, ignore=EXCLUDED)
         for name in BRIDGE_FILES:
             shutil.copyfile(ROOT / "backend/sn0w1e_runtime" / name, staging / "backend/sn0w1e_runtime" / name)
-        shutil.copyfile(ROOT / "frontend/nginx.conf", staging / "frontend/nginx.conf")
+        shutil.copyfile(ROOT / "scripts/review-nginx.conf.template", staging / "frontend/nginx.conf.template")
         (staging / "README.md").write_text((ROOT / "docs/codeagent-web-review.md").read_text().replace("review-operations.md", "operations.md"))
         shutil.copyfile(ROOT / ".env.example", staging / ".env.example")
         for path in staging.rglob("*"):
