@@ -12,7 +12,7 @@ from app.code_review.models import ProjectFinding
 from app.code_review.receipts import BatchError, check_batch
 from app.code_review.archive import ReviewError
 from app.code_review.workflow import run_once
-from test_code_review import environment, Model, ProjectModel, PATH, SPEC, upload, drain
+from test_code_review import assessment_fixture, environment, Model, ProjectModel, PATH, SPEC, upload, drain
 
 
 def submit(api, n=2, modules=1):
@@ -49,7 +49,7 @@ class Cards(ProjectModel):
                 "references": ["L2"], "basis": "引用示例", "limitation": "有待复查",
                 "recommendation": "与清单核对",
             })
-        return parse(name, json.dumps(out), refs, inputs), 1
+        return parse(name, json.dumps(assessment_fixture(inputs, out)), refs, inputs), 1
 
 
 @pytest.mark.parametrize("incomplete", [False, True])
@@ -97,7 +97,8 @@ def test_only_previously_cited_evidence_and_bounded_batches(environment):
     calls = [c for k,c in model.calls if k == "project_challenge"]
     assert [len(x["observations"]) for x in calls] == [6,6,6,1]
     for c in calls:
-        assert set(c) == {"observations"}
+        assert set(c) == {"observations", "guide"}
+        assert "definitions" in c["guide"] and "experience" in c["guide"]
         assert "private-" not in str(c)
         for o in c["observations"]:
             assert not {"verdict","lines","profile","related_context","recommendation"} & set(o)

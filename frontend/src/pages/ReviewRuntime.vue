@@ -78,6 +78,7 @@ onUnmounted(()=>clearInterval(timer))
     </p>
     <details>
       <summary>各阶段摘要 · {{ job.edition }} · 归档编码 {{ job.encoding }}</summary>
+      <p v-if="(job.knowledge?.security ?? job.knowledge?.enterprise)">安全规范 {{ job.knowledge?.security ?? job.knowledge?.enterprise }} · 强制纳入 {{ job.knowledge.mandatory?.length }} 项。每次调用的条款和参考资料摘要可在下方记录查看。</p>
       <p v-if="job.knowledge">条款来源 {{ job.knowledge.source }} · {{ job.knowledge.version || '版本未知' }} · 回归集 {{ job.knowledge.sample_suite }}</p>
       <p v-for="(s,i) in job.stages" :key="s"><b>{{ stages[s] }}</b>　{{ i>running?'尚未执行':progress.summaries[s] }}</p>
     </details>

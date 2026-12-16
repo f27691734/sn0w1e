@@ -17,6 +17,7 @@ from helpers import drain, start
 
 @pytest.fixture
 def client(repository, monkeypatch):
+    monkeypatch.setenv("AUDIT_LEGACY_EXECUTION", "true")
     monkeypatch.setenv("AUDIT_SECURITY_AGENT_ENABLED", "true")
     monkeypatch.setattr(api, "dispatch", lambda *_: False)
     def sessions():

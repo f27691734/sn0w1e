@@ -90,8 +90,7 @@
 cd backend
 python -m pytest -q tests/test_code_review.py
 cd sn0w1e_runtime
-python -m unittest test_probe test_workflow test_r2
-python -m unittest test_r3 test_source
+python -m unittest test_probe
 ```
 
 ## 剩余验收

@@ -2,20 +2,6 @@ name: Build application update
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - backend/**
-      - frontend/**
-      - deploy/compose.application.yaml
-      - scripts/package-application.sh
-      - scripts/install-application.sh
-      - scripts/manage-deployment.sh
-      - scripts/project-storage.sh
-      - deploy/compose.storage.yaml
-      - docs/shared-host-storage.md
-      - docs/application-updates.md
-      - .github/workflows/application-release.yml
 
 permissions:
   contents: write

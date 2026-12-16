@@ -2,7 +2,7 @@
 
 此补丁适用于尚未投入业务、可从空数据开始的完整离线部署。现有镜像和应用代码继续使用；只生成 compose.storage.yaml、准备 data 目录并让 manage.sh 加载它。不修改 Docker daemon.json，不迁移 DockerRootDir，不重启 Docker 服务。
 
-当前工作目录为 /data_disk/w00918904/sn0w1e。确认不需要旧业务数据后，仅清理 sn0w1e 项目：
+当前工作目录为 /data_disk/review/sn0w1e。确认不需要旧业务数据后，仅清理 sn0w1e 项目：
 
 ```bash
 docker ps -aq --filter label=com.docker.compose.project=sn0w1e | xargs -r docker rm -f
@@ -15,7 +15,7 @@ docker network ls -q --filter label=com.docker.compose.project=sn0w1e | xargs -r
 下载同一 Release 的 ai-security-audit-project-storage.tar.gz 和同名 .sha256，放入部署根目录。以 root 执行，每步成功再继续：
 
 ```bash
-cd /data_disk/w00918904/sn0w1e
+cd /data_disk/review/sn0w1e
 sha256sum -c ai-security-audit-project-storage.tar.gz.sha256
 mkdir -p storage-fix
 tar --same-permissions -xzf ai-security-audit-project-storage.tar.gz -C storage-fix

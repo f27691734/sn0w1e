@@ -9,7 +9,7 @@
 ```bash
 (
   set -eu
-  cd /data_disk/w00918904/sn0w1e
+  cd /data_disk/review/sn0w1e
   stage=$(mktemp -d "$PWD/frontend.XXXXXX")
   tar -xzf ai-security-audit-frontend.tar.gz -C "$stage"
   cat "$stage/frontend-update/frontend/revision.txt"

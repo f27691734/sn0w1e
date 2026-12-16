@@ -80,12 +80,14 @@ def index(key):
             .where(F.job_id == key, U.job_id == key).subquery())
 
 
-def query(key, bucket="", manual="", nature="", q="", group=None, order="default"):
+def query(key, bucket="", manual="", nature="", q="", group=None, order="default", delivery=""):
     idx = index(key)
     stmt = select(F, idx.c.bucket).join(idx, idx.c.fid == F.id)
     for field, value in (("bucket", bucket), ("manual", manual), ("nature", nature)):
         if value:
             stmt = stmt.where(idx.c[field] == value)
+    if delivery:
+        stmt = stmt.where(func.coalesce(F.result["delivery"].as_string(), "unknown") == delivery)
     if q:
         fields = [F.result[k].as_string() for k in ("title", "rule", "requirement")]
         fields += [F.result["assessment"]["topic"].as_string(), F.result["scope"][0]["path"].as_string()]

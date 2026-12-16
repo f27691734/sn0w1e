@@ -11,7 +11,7 @@ a70c5ac 版可按 README 原地更新前端。全新安装时，使用独立的 
 
 ## 效果对照
 
-提示词按任务创建时的版本固定。自动项目默认 review-2。见[问题复核规则](issue-review.md)。指定片段的初审符合时也不触发复核。若内网同样本对照出现证据缺失、误读增加或其他质量回退，在 .env 设置 REVIEW_PROMPTS=original 并重新创建 backend。该开关只对新任务改变模板表达，两个版本均只复核已有问题。固定同一归档、架构说明、客户端版本和模型，交替运行两版，分别导出 JSON。推荐每种情况至少重复三次，单独注明限流、冷启动、服务波动与缺少用量的调用。
+提示词按任务创建时的版本固定。自动项目默认 review-3。见[安全规范与证据](review-policy.md)。见[问题复核规则](issue-review.md)。指定片段的初审符合时也不触发复核。若内网同样本对照出现证据缺失、误读增加或其他质量回退，在 .env 设置 REVIEW_PROMPTS=original 并重新创建 backend。该开关只对新任务改变模板表达，两个版本均只复核已有问题。固定同一归档、架构说明、客户端版本和模型，交替运行两版，分别导出 JSON。推荐每种情况至少重复三次，单独注明限流、冷启动、服务波动与缺少用量的调用。
 
 ```bash
 ./docker-compose --profile live-review up -d --no-deps --no-build --pull never --force-recreate --wait backend

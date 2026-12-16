@@ -90,17 +90,21 @@ def upload(db: Db, storage: Storage, actor: Actor, archive: Annotated[UploadFile
         raise HTTPException(413, "ZIP 超过 32 MiB。")
     if not simulation and not CodeAgent().configured:
         raise HTTPException(503, "CodeAgent 尚未配置。")
-    if mode == "project" and os.getenv("REVIEW_PROMPTS", prompting.EDITION) not in {prompting.EDITION, prompting.LEGACY}:
+    edition = os.getenv("REVIEW_PROMPTS", prompting.EDITION) if mode == "project" else prompting.LEGACY
+    if edition not in {prompting.EDITION, prompting.PREVIOUS, prompting.LEGACY}:
         raise HTTPException(503, "未识别的提示词版本，请管理员核对 REVIEW_PROMPTS。")
     try:
+        pinned = versions(True, edition) if edition == prompting.EDITION else None
         stored = storage.save(archive.file)
+    except ReviewError as exc:
+        raise HTTPException(503, "知识资源不可用，请检查服务端规范与技能文件。") from exc
     except UploadError as exc:
         raise HTTPException(422, str(exc)) from exc
     try:
         job = ReviewJob(id=str(uuid4()), owner=owner(actor), project=project, archive_key=stored.key,
                         archive_hash=stored.sha256, status="queued", stage="profile", simulation=simulation,
                         created=now(), updated=now(), checkpoint={"documents": {}, "items": {}, "receipts": 0,
-                        "edition": os.getenv("REVIEW_PROMPTS", prompting.EDITION) if mode == "project" else prompting.LEGACY,
+                        "edition": edition, **({"versions": pinned} if pinned else {}),
                         "encoding": encoding, "mode": mode, "architecture": architecture.strip() or None,
                         "disclosures_authorized": disclosures_authorized})
         db.add(job)
@@ -169,6 +173,7 @@ def detail(job_id: UUID, db: Db, actor: Actor):
 @router.get("/jobs/{job_id}/findings")
 def findings(job_id: UUID, db: Db, actor: Actor, offset: Annotated[int, Query(ge=0)] = 0,
              bucket: str = "", manual: str = "", nature: str = "", q: Annotated[str, Query(max_length=160)] = "",
+             delivery: Literal["", "product", "build", "test", "unknown"] = "",
              group: UUID | None = None, order: Literal["default", "confidence", "low_confidence"] = "default"):
     job = read_job(db, job_id, actor)
     sample = None
@@ -177,7 +182,7 @@ def findings(job_id: UUID, db: Db, actor: Actor, offset: Annotated[int, Query(ge
                                                                ProjectFinding.id == str(group)))
         if not sample:
             raise HTTPException(404, "记录不存在。")
-    query = reporting.query(job.id, bucket, manual, nature, q.strip(), sample, order)
+    query = reporting.query(job.id, bucket, manual, nature, q.strip(), sample, order, delivery)
     rows = db.execute(query.offset(offset).limit(51)).all()
     history = decisions(db, job, [row.id for row, _ in rows[:50]])
     return {"data": {"items": [reporting.view(row, history, state) for row, state in rows[:50]],

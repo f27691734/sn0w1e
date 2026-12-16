@@ -2,15 +2,6 @@ name: Build runtime update
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - backend/pyproject.toml
-      - backend/Dockerfile
-      - backend/fonts/**
-      - scripts/package-runtime.sh
-      - scripts/install-runtime.sh
-      - .github/workflows/runtime-release.yml
 
 permissions:
   contents: write

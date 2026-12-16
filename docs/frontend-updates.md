@@ -12,14 +12,14 @@
 
 ## 安装
 
-从 Release 下载 ai-security-audit-frontend.tar.gz 和同名 .sha256，放入 /data_disk/w00918904/sn0w1e，以 root 执行：
+从 Release 下载 ai-security-audit-frontend.tar.gz 和同名 .sha256，放入 /data_disk/review/sn0w1e，以 root 执行：
 
 ```bash
-cd /data_disk/w00918904/sn0w1e
+cd /data_disk/review/sn0w1e
 sha256sum -c ai-security-audit-frontend.tar.gz.sha256
 mkdir trace-viewer-update
 tar -xzf ai-security-audit-frontend.tar.gz -C trace-viewer-update
-bash trace-viewer-update/frontend-update/install.sh /data_disk/w00918904/sn0w1e
+bash trace-viewer-update/frontend-update/install.sh /data_disk/review/sn0w1e
 ```
 
 安装只重建 frontend 服务；.env、数据库、上传、后端及 Worker 保持运行。网页会短暂不可用；服务恢复后强制刷新浏览器，重新打开任务页面。原前端保存于 .application-backups/frontend-<时间>-<PID>，安装失败会尝试恢复旧前端。

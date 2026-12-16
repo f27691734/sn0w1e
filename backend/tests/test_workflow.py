@@ -24,6 +24,7 @@ def archive_bytes(entries):
 
 @pytest.fixture
 def workflow(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDIT_LEGACY_EXECUTION", "true")
     engine = create_engine(f"sqlite:///{tmp_path / 'audit.db'}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(engine, expire_on_commit=False)

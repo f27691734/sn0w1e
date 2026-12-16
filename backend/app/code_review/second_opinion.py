@@ -8,11 +8,12 @@ from sqlalchemy import select
 from .archive import ReviewError
 from .contracts import MAX_ISSUES
 from .models import ProjectFile, ProjectFinding as Finding, ProjectUnit as Unit
-from .prompting import dumps
+from .prompting import dumps, digest
 from .receipts import BatchError, check_batch
 
 # Cross-file packing is limited to issues from a single job and module.
-MAX_BATCH_BYTES = 48_000
+# Reserve 18 KB for shared guidance, schema and framing in the 63 KB request.
+MAX_BATCH_BYTES = 45_000
 
 
 def evidence_lines(db, job, citations, read_source, cache):
@@ -34,13 +35,21 @@ def evidence_lines(db, job, citations, read_source, cache):
     return result
 
 
-def issue_input(row, number, lines):
+def issue_input(row, number, lines, bundle=None):
     assessment = row.result["assessment"]
     if not lines or set(lines) != set(assessment["references"]):
         raise ReviewError("scope_citation_missing")
     # Do not show the initial verdict or any human decisions. Namespace references
     # so that a citation belonging to another item cannot be silently reassigned.
-    return {"observation": number, "finding_id": row.id, "title": row.result["title"],
+    extra = {}
+    if bundle:
+        rule = row.result["rule"]
+        clause = bundle.catalog[rule][1]
+        if digest(clause) != row.result.get("policy_hash"):
+            raise ReviewError("workflow_version_changed")
+        extra = {"rule": rule, "standard": clause, "language": row.result["language"],
+                 "policy_version": bundle.version, "related_note": assessment.get("related_note")}
+    return {**extra, "observation": number, "finding_id": row.id, "title": row.result["title"],
             "requirement": row.result["requirement"], "basis": assessment["basis"],
             "limitation": assessment["limitation"],
             "evidence": {f"{number}.{key}": line for key, line in lines.items()}}
@@ -85,7 +94,7 @@ def commit_opinions(db, job, step, results):
         }))
 
 
-def review_batch(db, job, step, call, read_source, classify):
+def review_batch(db, job, step, call, read_source, classify, bundle=None):
     queue = (select(Finding, ProjectFile.module_id)
              .join(Unit, Unit.id == Finding.unit_id).join(ProjectFile, Unit.file_id == ProjectFile.id)
              .where(Unit.job_id == job.id, Finding.job_id == job.id, ProjectFile.job_id == job.id,
@@ -105,7 +114,7 @@ def review_batch(db, job, step, call, read_source, classify):
         number = len(inputs) + 1
         try:
             lines = evidence_lines(db, job, row.result["evidence"], read_source, cache)
-            item = issue_input(row, number, lines)
+            item = issue_input(row, number, lines, bundle)
         except (ReviewError, BadZipFile, OSError) as exc:
             results[row.unit_id][row.id] = (None, classify(exc))
             continue
@@ -117,6 +126,12 @@ def review_batch(db, job, step, call, read_source, classify):
         size += cost
     if inputs:
         data = {"observations": inputs}
+        if bundle:
+            # Shared guidance once per batch. Evidence and operative requirements
+            # remain isolated by observation. No first-pass verdict or human decision.
+            data["guide"] = {}
+            for item in inputs:
+                data["guide"].update(bundle.guide(item["language"], [item["rule"]]))
         ids = {r.unit_id for r in records.values()}
         try:
             reply = call("project_challenge", data, None, next(iter(ids)) if len(ids) == 1 else None)

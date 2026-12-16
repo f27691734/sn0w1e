@@ -20,6 +20,7 @@ class BatchError(ReviewError):
 
 def check_batch(payload, data):
     requested = {item["observation"]: item["evidence"] for item in data["observations"]}
+    governed = {item["observation"] for item in data["observations"] if item.get("policy_version")}
     if not requested or not isinstance(payload, dict) or set(payload) != {"decisions"}:
         raise ReviewError("invalid_decisions_envelope")
     records = payload["decisions"]
@@ -52,6 +53,10 @@ def check_batch(payload, data):
         if len(set(refs)) != len(refs) or not set(refs).issubset(evidence):
             errors[number] = "contract_invalid_evidence_reference"
             continue
+        if (number in governed and result.verdict == "supported"
+                and not any(ref.startswith(f"{number}.L") for ref in refs)):
+            errors[number] = "contract_missing_primary_reference"
+            continue
         good.append(result.model_dump())
     if errors:
         # A wrong number cannot answer a missing request. Keep other valid,
@@ -68,3 +73,39 @@ def correction(data, errors):
         key = item["observation"]
         lines.append(f"observation={key} 错误 {errors[key]}，可用引用 {', '.join(item['evidence'])}")
     return "\n".join(lines)
+
+
+def policy_receipt(record, controls, refs):
+    """Require a disjoint partition. A referenced conclusion is not proof of semantic truth."""
+    observed = set()
+    refs = refs or set()
+    for index, item in enumerate(record["observations"]):
+        key = item["rule"]
+        if key not in controls:
+            raise ReviewError("unknown_policy_reference")
+        observed.add(key)
+        if key.startswith("SC-ORG-") and item["category"] != "standard":
+            raise ReviewError(f"enterprise_category_{index}")
+        cited = item["references"]
+        if any(k.startswith("C") for k in cited) and not item.get("related_note"):
+            raise ReviewError(f"missing_related_note_{index}")
+        if item.get("related_note") and not any(k.startswith("C") for k in cited):
+            raise ReviewError(f"unreferenced_related_note_{index}")
+    covered = set(observed)
+    for index, group in enumerate(record["checks"]):
+        keys = group["rules"]
+        if len(keys) != len(set(keys)) or covered.intersection(keys):
+            raise ReviewError(f"overlapping_check_{index}")
+        if not set(keys) <= controls.keys():
+            raise ReviewError(f"unknown_check_{index}")
+        cited = group["references"]
+        if (len(cited) != len(set(cited)) or not set(cited) <= refs
+                or not all(k.startswith("L") for k in cited)):
+            raise ReviewError(f"invalid_check_reference_{index}")
+        if group["basis"].strip(" 。.") in {"已检查", "通过", "不适用", "符合", "未知", "无", "无问题"}:
+            raise ReviewError(f"empty_check_basis_{index}")
+        covered.update(keys)
+    if covered != controls.keys():
+        raise ReviewError("missing_checks_" + "_".join(sorted(controls.keys() - covered)[:3]))
+    record["checked"] = list(controls)
+    return record

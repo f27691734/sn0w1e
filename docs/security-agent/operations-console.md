@@ -11,7 +11,7 @@
 将发布页的两个文件放在部署根目录。若中途失败，以下子 Shell 自动退出，原终端保留。
 
 ```bash
-cd /data_disk/w00918904/sn0w1e
+cd /data_disk/review/sn0w1e
 (
   set -eu
   sha256sum -c ai-security-audit-application.tar.gz.sha256

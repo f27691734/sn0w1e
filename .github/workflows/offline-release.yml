@@ -2,14 +2,6 @@ name: Build offline deployment release
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/offline-release.yml
-      - scripts/package-offline.sh
-      - scripts/start-offline.sh
-      - scripts/offline-config.py
-      - docs/clean-deployment.md
 
 permissions:
   contents: write

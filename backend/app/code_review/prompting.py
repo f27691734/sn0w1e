@@ -7,7 +7,8 @@ from .archive import ReviewError
 
 ROOT = Path(__file__).with_name("prompts")
 COMPACT = ROOT / "concise"
-EDITION = "review-2"
+EDITION = "review-3"
+PREVIOUS = "review-2"
 LEGACY = "original"
 
 
@@ -50,12 +51,13 @@ def contract(model):
     return "仅按以下字段输出 JSON，? 表示可省略，| 表示任选其一，括号限定字符数、数组长度或数值，文本禁控制字符。\n" + shape(schema)
 
 
-def instructions(name):
-    example = COMPACT / "examples" / (name + ".md")
+def instructions(name, edition):
+    root = ROOT / "review3" if edition == EDITION else COMPACT
+    example = root / "examples" / (name + ".md")
     return {
-        "common": (COMPACT / "common/contract.md").read_text().strip(),
-        "style": (COMPACT / "reporting/style.md").read_text().strip(),
-        "stage": "# " + name + "\n" + (COMPACT / "stages" / (name + ".md")).read_text().strip(),
+        "common": (root / "common/contract.md").read_text().strip(),
+        "style": (root / "reporting/style.md").read_text().strip(),
+        "stage": "# " + name + "\n" + (root / "stages" / (name + ".md")).read_text().strip(),
         "example": example.read_text().strip() if example.exists() else "",
     }
 
@@ -63,10 +65,14 @@ def instructions(name):
 def compose(name, model, data, purpose, edition):
     if name == "project_challenge" and data.get("observations"):
         # Internal identifiers are recorded for operators, never needed in the model payload.
-        data = {"observations": [{k: v for k, v in row.items() if k != "finding_id"}
-                                 for row in data["observations"]]}
-    if edition == EDITION and name.startswith("project_"):
-        parts = instructions(name)
+        observations = [{k: v for k, v in row.items() if k != "finding_id"}
+                        for row in data["observations"]]
+        data = {"observations": observations, **({"guide": data["guide"]} if "guide" in data else {})}
+    if edition in (EDITION, PREVIOUS) and name.startswith("project_"):
+        parts = instructions(name, edition)
+        if edition == EDITION and data.get("guide"):
+            parts["knowledge"] = "规范及判读参考，教学示例不可作为证据。\n" + dumps(data["guide"])
+            data = {k: v for k, v in data.items() if k != "guide"}
         parts["schema"] = contract(model)
         parts["data"] = dumps(data)
     elif edition == LEGACY or not name.startswith("project_"):
@@ -84,9 +90,9 @@ def compose(name, model, data, purpose, edition):
 
 
 def manifest(models, edition):
-    if edition != EDITION:
+    if edition not in (EDITION, PREVIOUS):
         raise ReviewError("workflow_version_changed")
     return {"edition": edition,
-            "prompts": {n: digest(dumps(instructions(n))) for n in models},
+            "prompts": {n: digest(dumps(instructions(n, edition))) for n in models},
             "schemas": {n: digest(dumps(m.model_json_schema())) for n, m in models.items()},
             "formats": {n: digest(contract(m)) for n, m in models.items()}}

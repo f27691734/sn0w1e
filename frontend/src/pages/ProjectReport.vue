@@ -2,7 +2,7 @@
 import { ElPagination } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
 import { access, errorMessage, get, post } from '../api'
-import { explain, outcomes, buckets, natures, feedbacks, type JobDetail, type Distribution, type ReviewedControl, type ReviewPage } from '../code-review-api'
+import { explain, outcomes, buckets, natures, deliveryNames, feedbacks, type JobDetail, type Distribution, type ReviewedControl, type ReviewPage } from '../code-review-api'
 const props = defineProps<{job:JobDetail}>()
 defineEmits<{download:[]}>()
 const url = '/code-review/jobs/' + props.job.id
@@ -13,7 +13,7 @@ const counts = computed(() => page.value?.distribution)
 const offset = ref(0)
 const error = ref('')
 const busy = ref(false)
-const filters = reactive({bucket:'',manual:'',nature:'',order:'default',q:'',group:''})
+const filters = reactive({bucket:'',manual:'',delivery:'',nature:'',order:'default',q:'',group:''})
 const choices = ['confirmed','false_positive','needs_info','pending']
 const evidence = reactive<Record<string,Record<string,string>>>({})
 const drafts = reactive<Record<string,{note:string;nature:string;feedback:string;vector:string;start:number}>>({})
@@ -31,7 +31,7 @@ async function load(start = 0) {
 }
 watch([() => props.job.updated,() => props.job.status], () => load(offset.value), {immediate:true})
 function reset(group='') {
-  Object.assign(filters,{bucket:'',manual:'',nature:'',q:'',group})
+  Object.assign(filters,{bucket:'',manual:'',delivery:'',nature:'',q:'',group})
   void load()
 }
 async function show(id:string) {
@@ -103,6 +103,10 @@ async function decide(id:string,verdict:string) {
         <select v-model="filters.nature" aria-label="问题性质" @change="load()"><option value="">所有性质</option>
           <option v-for="(name,key) of natures" :key="key" :value="key">{{ name }}</option>
         </select>
+        <select v-if="(job.knowledge?.security ?? job.knowledge?.enterprise)" v-model="filters.delivery" aria-label="材料归属" @change="load()">
+          <option value="">所有材料归属</option>
+          <option v-for="(name,key) of deliveryNames" :key="key" :value="key">{{ name }}</option>
+        </select>
         <select v-model="filters.order" aria-label="置信度排序" @change="load()">
           <option value="default">默认顺序</option><option value="confidence">置信度从高到低</option>
           <option value="low_confidence">置信度从低到高</option>
@@ -123,6 +127,7 @@ async function decide(id:string,verdict:string) {
           <span v-if="row.receipt && row.confidence!=null" class="score">置信度 <strong>{{ row.confidence }}</strong> / 100</span>
           <span>{{ row.rule }}</span><span class="spacer"/><b>{{ outcomes[row.history.at(-1)?.verdict||'pending'] }}</b>
         </div>
+        <p v-if="row.delivery" class="score-note"><b>{{ deliveryNames[row.delivery] }}</b> · {{ row.rule }} · {{ row.delivery_basis }}</p>
         <h3>{{ row.display_title }}</h3>
         <template v-if="row.assessment">
           <p v-if="row.receipt && row.challenge" class="opinion"><b>复核意见　</b>{{ row.challenge.counterpoint }}</p>

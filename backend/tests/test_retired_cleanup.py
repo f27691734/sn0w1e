@@ -42,10 +42,20 @@ def test_old_active_agent_records_do_not_block_reports_or_modify_human_review(re
         assert {'agent_v2_runs','verification_runs','agent_runs','security_agent_operations'}<=set(inspect(session.bind).get_table_names())
 
 
-def test_current_compose_has_one_agent_and_no_retired_service():
+def test_current_compose_separates_codeagent_and_legacy_services():
     import yaml
     source=yaml.safe_load((ROOT/'compose.yaml').read_text())
-    assert set(source['services'])=={'backend','frontend','agent-worker','scanner-worker','postgres','redis'}
+    services = source['services']
+    assert set(services) == {
+        'backend', 'frontend', 'agent-worker', 'scanner-worker', 'postgres', 'redis',
+        'review-worker', 'codeagent',
+    }
+    assert services['agent-worker']['profiles'] == ['legacy']
+    assert services['codeagent']['profiles'] == ['live-review']
+    assert services['review-worker']['command'] == ['python', '-m', 'app.code_review.workflow']
+    assert 'ports' not in services['codeagent']
+    assert services['backend']['environment']['AUDIT_LEGACY_EXECUTION'].endswith(':-false}')
+    assert services['backend']['environment']['REVIEW_PROMPTS'].endswith(':-review-3}')
     assert 'app.security_agent.worker:celery' in source['services']['agent-worker']['command']
     assert source['services']['backend']['environment']['AUDIT_SECURITY_AGENT_ENABLED'].endswith(':-true}')
     package=(ROOT/'scripts/package-application.sh').read_text()

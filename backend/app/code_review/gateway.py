@@ -13,12 +13,12 @@ import httpx
 from pydantic import ValidationError
 
 from .archive import ReviewError
-from . import prompting
-from .receipts import check_batch, BatchError, correction
+from . import policy, prompting
+from .receipts import check_batch, BatchError, correction, policy_receipt
 from .telemetry import Attempt, sanitize
 from .contracts import (
     Assessment, Boundaries, Challenge, Plan, Profile, ProjectAssessment,
-    ProjectChallenge, ProjectPlan,
+    ProjectChallenge, ProjectPlan, PolicyAssessment,
 )
 
 PROMPTS = Path(__file__).with_name("prompts")
@@ -40,16 +40,37 @@ def skill_path():
                           str(Path(__file__).resolve().parents[2] / "sn0w1e_runtime/skills/secure-code-review/SKILL.md")))
 
 
-def provenance():
-    raw = skill_path().read_text()
+def source_material(edition):
+    try:
+        raw = skill_path().read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise ReviewError("policy_resource_invalid") from None
+    return raw, policy.load(raw) if edition == prompting.EDITION else None
+
+
+def provenance(raw, bundle):
     value = re.search(r"^版本 ([0-9.]+)", raw, re.MULTILINE)
+    catalog = bundle.catalog if bundle else policy.parse_clauses(raw)
     return {"source": "configured" if os.getenv("AUDIT_REVIEW_SKILL") else "secure-code-review/SKILL.md",
             "version": value[1] if value else None,
-            "clauses": {k: prompting.digest(v[1]) for k, v in rules().items()},
-            "sample_suite": "review-contract-1"}
+            "clauses": {k: prompting.digest(v[1]) for k, v in catalog.items()},
+            **({"security": bundle.version, "mandatory": list(policy.ORG),
+                "titles": {k: v[0].split("。")[0] for k, v in catalog.items()},
+                "resources": bundle.hashes} if bundle else {}),
+            "sample_suite": "policy-receipt-1" if bundle else "review-contract-1"}
 
 
-def versions(project=False, edition=prompting.LEGACY):
+def project_schemas(edition):
+    if edition == prompting.EDITION:
+        return {**PROJECT_SCHEMAS, "project_assess": PolicyAssessment}
+    return PROJECT_SCHEMAS
+
+
+def versions(project=False, edition=prompting.LEGACY, material=None):
+    if project and edition == prompting.EDITION:
+        raw, bundle = material or source_material(edition)
+        return {"skill": prompting.digest(raw), "resources": bundle.hashes,
+                **prompting.manifest(project_schemas(edition), edition)}
     skill = skill_path().read_bytes()
     return {
         "skill": hashlib.sha256(skill).hexdigest(),
@@ -60,12 +81,7 @@ def versions(project=False, edition=prompting.LEGACY):
 
 
 def rules():
-    result = {}
-    for line in skill_path().read_text().splitlines():
-        match = re.match(r"^\| (SC-[A-Z]+-[0-9]{2}) (.+?) \|", line)
-        if match:
-            result[match[1]] = (match[2], line)
-    return result
+    return policy.parse_clauses(skill_path().read_text())
 
 
 def clause(rule):
@@ -84,8 +100,10 @@ def duplicate_free(pairs):
     return data
 
 
-def parse(stage, answer, refs, data=None):
-    schema = (SCHEMAS | PROJECT_SCHEMAS)[stage]
+def parse(stage, answer, refs, data=None, *, edition=None):
+    if edition is None:
+        edition = prompting.EDITION if (data or {}).get("policy_version") else prompting.PREVIOUS
+    schema = (SCHEMAS | project_schemas(edition))[stage]
     answer = answer.strip()
     fenced = re.fullmatch(r"\x60\x60\x60(?:json)?\s*(\{[\s\S]*\})\s*\x60\x60\x60", answer)
     try:
@@ -121,6 +139,8 @@ def parse(stage, answer, refs, data=None):
                 raise ReviewError("plan_unknown_related_module")
     citations = []
     if stage == "project_assess":
+        if schema is PolicyAssessment:
+            policy_receipt(record, data["controls"], refs)
         checked = record["checked"]
         if len(checked) != len(data["controls"]) or set(checked) != set(data["controls"]):
             raise ReviewError("policy_set_mismatch")
@@ -217,7 +237,19 @@ class CodeAgent:
         return result
 
     def stage(self, name, data, refs=None):
-        model = (SCHEMAS | PROJECT_SCHEMAS)[name]
+        if self.edition == prompting.EDITION and name in {"project_assess", "project_challenge"}:
+            guide = data.get("guide", {})
+            if not all(guide.get(k) for k in ("definitions", "experience", "evidence")):
+                raise ReviewError("policy_resource_invalid")
+            if name == "project_assess":
+                controls = data.get("controls", {})
+                if not data.get("policy_version") or not all(controls.get(k) for k in policy.ORG):
+                    raise ReviewError("project_policy_missing")
+            elif not data.get("observations") or any(
+                    not row.get("policy_version") or not row.get("standard")
+                    for row in data["observations"]):
+                raise ReviewError("project_policy_missing")
+        model = (SCHEMAS | project_schemas(self.edition))[name]
         prompt, parts = prompting.compose(name, model, data, PURPOSE, self.edition)
         logical_call = str(uuid4())
         session = None
@@ -227,6 +259,15 @@ class CodeAgent:
         for number in range(1, 4):
             metrics = {"call": logical_call, "attempt": number, "edition": self.edition, "prompt_bytes": len(prompt.encode()),
                        "parts": {k: len(v.encode()) for k, v in parts.items()}}
+            if not corrected and self.edition == prompting.EDITION:
+                metrics["request_sha256"] = prompting.digest(prompt)
+                if "guide" in data:
+                    metrics["resources"] = {key: prompting.digest(value)
+                                            for key, value in data["guide"].items()}
+                if "controls" in data:
+                    metrics["rules"] = list(data["controls"])
+                if batch:
+                    metrics["rules"] = sorted({obj["rule"] for obj in data["observations"] if "rule" in obj})
             if batch:
                 metrics["batch_size"] = len(data["observations"])
                 metrics["finding_ids"] = [v["finding_id"] for v in data["observations"] if "finding_id" in v]
@@ -242,7 +283,7 @@ class CodeAgent:
                 metrics["visible_chars"] = len(answer)
                 metrics["visible_bytes"] = len(answer.encode())
                 try:
-                    result = parse(name, answer, refs, data)
+                    result = parse(name, answer, refs, data, edition=self.edition)
                 except ReviewError as invalid:
                     error = "contract_" + str(invalid)
                     if batch:
@@ -266,6 +307,10 @@ class CodeAgent:
                         fix += "\n模块 " + ", ".join(row["id"] for row in data["modules"])
                     elif name == "project_assess":
                         fix += "\n条款 " + ", ".join(data["controls"])
+                        if self.edition == prompting.EDITION:
+                            fix += ("\n返回完整对象。每个条款归入观察或一个有具体理由和主行引用的 checks 组，"
+                                    "不得交叉遗漏。SC-ORG- 分类用 standard。引用 C 时必须写关联证明，"
+                                    "没有关联时去掉 C 及 related_note。拒绝编造依据。")
                     elif name == "project_challenge":
                         fix = correction(data, errors)
                     parts = {"repair": fix, "schema": parts["schema"]}

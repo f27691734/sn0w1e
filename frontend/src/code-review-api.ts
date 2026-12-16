@@ -20,6 +20,7 @@ export interface Control { id: string; title: string; rule: string; requirement:
 export interface ReviewedControl extends Control {
   disposition: string; bucket?:string; nature?:string; topic?:string; receipt?:boolean; display_title?:string
   location?:{file:string;path:string;label:string;primary_refs:string[]}
+  delivery?:string; delivery_basis?:string; policy_version?:string; policy_hash?:string
   partial_scope?:boolean; auxiliary_excerpts?:number
   confidence?:number|null; review_error?:string|null
   before_recovery?:{error?:string}
@@ -33,7 +34,7 @@ export interface ReviewedControl extends Control {
              rating?: { vector: string; score: number; severity: string } }[];
 }
 export interface JobDetail extends JobSummary {
-  knowledge?:{source:string; version?:string; sample_suite:string}
+  knowledge?:{security?:string; enterprise?:string; mandatory?:string[]; titles?:Record<string,string>; source:string; version?:string; sample_suite:string}
   edition?:string; encoding?:string; versions?:{skill:string;prompts:Record<string,string>}
   progress?:{summaries:Record<string,string>;states:Counts;total:number;assessed:number;challenged:number;coverage_gaps:number;review:{required_units:number;not_required_units:number;issues:number;completed:number;blocked:number;pending:number};entered:number}
   stages: string[];
@@ -90,9 +91,11 @@ export const reasonLabels:Record<string,string>={
   bridge_answer_limit:'回执超过客户端长度限制',low_storage:'数据盘剩余空间不足',
   rate_limited:'服务限流', call_budget_exhausted:'调用次数达到预算',time_budget_exhausted:'调用时间达到预算',
   codeagent_busy:'客户端忙，请稍后恢复',codeagent_connect_failed:'无法连接 CodeAgent',low_space:'可用磁盘不足',
+  policy_resource_invalid:'规范资源不可用',policy_skill_section_missing:'规范章节不完整',policy_language_missing:'缺少语言规范',
   workflow_version_changed:'版本已变化，请恢复原版本处理', receipt_lost:'运行中断，检查点已保留',
 }
 export function explain(code?:string|null){return code ? (reasonLabels[code] ? reasonLabels[code]+' · '+code : code) : ''}
 export const buckets:Record<string,string>={deviation:'证据支持',uncertain:'材料不足',disputed:'有反证',waiting:'正在等待复核',unfinished:'复核未完成',unknown:'状态待核对'}
+export const deliveryNames:Record<string,string>={product:'产品代码',build:'CI / 构建',test:'测试 / 示例',unknown:'归属待核实'}
 export const natures:Record<string,string>={candidate:'漏洞候选',standard:'规范偏差',functional:'功能问题',unknown:'性质待定',vulnerability:'人工确认漏洞'}
 export const feedbacks:Record<string,string>={corrected:'纠正了初判',clarified:'补充了依据',unchanged:'无明显变化',unknown:'无法判断'}

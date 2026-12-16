@@ -75,7 +75,7 @@
 仅适用于已部署兼容 Phase 3 运行镜像的环境。将累计应用压缩包放在本项目部署目录，先等待正在执行的任务结束。安装器会暂停并重建本项目的应用服务，在 `.application-backups` 留下备份。保留 `.env`、数据目录和现有镜像。若安装器提示运行时依赖不匹配，停止安装并核对基线，勿绕过校验。
 
 ```bash
-cd /data_disk/w00918904/sn0w1e
+cd /data_disk/review/sn0w1e
 (
   set -eu
   stage=$(mktemp -d "$PWD/update.XXXXXX")

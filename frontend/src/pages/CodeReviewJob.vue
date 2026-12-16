@@ -231,11 +231,20 @@ addControl()
 
     <section id="compliance" class="panel workflow-panel" v-if="isProject && job.compliance">
       <h2>安全规范合规报告</h2>
-      <p>计划、判读和缺口按工作项计数。复核意见按问题计数，技术中断单独列出。</p>
+      <p v-if="(job.knowledge?.security ?? job.knowledge?.enterprise)">安全规范 {{ job.knowledge?.security ?? job.knowledge?.enterprise }} · 计划和回执按片段计数。不适用、符合、待补证与提出问题分别统计，证据支持按问题计数。回执通过不等于人工确认。</p>
+      <p v-else>计划、判读和缺口按工作项计数。复核意见按问题计数，技术中断单独列出。</p>
       <el-table :data="Object.entries(job.compliance).map(([rule, result]) => ({rule, ...result}))" empty-text="没有可统计的条款工作项">
-        <el-table-column prop="rule" label="条款" min-width="130"/>
+        <el-table-column prop="rule" label="条款" min-width="168" fixed="left">
+          <template #default="{ row }"><b>{{ row.rule }}</b><br>{{ job.knowledge?.titles?.[row.rule] }}</template>
+        </el-table-column>
         <el-table-column prop="planned" label="已计划" min-width="85"/>
-        <el-table-column prop="checked" label="已判读" min-width="85"/>
+        <el-table-column prop="checked" :label="(job.knowledge?.security ?? job.knowledge?.enterprise)?'有回执':'已判读'" min-width="85"/>
+        <template v-if="(job.knowledge?.security ?? job.knowledge?.enterprise)">
+          <el-table-column label="不适用" min-width="85"><template #default="{ row }">{{ row.na || 0 }}</template></el-table-column>
+          <el-table-column label="符合" min-width="75"><template #default="{ row }">{{ row.conforms || 0 }}</template></el-table-column>
+          <el-table-column label="待补证" min-width="85"><template #default="{ row }">{{ row.missing || 0 }}</template></el-table-column>
+          <el-table-column label="提出问题" min-width="92"><template #default="{ row }">{{ row.observed || 0 }}</template></el-table-column>
+        </template>
         <el-table-column prop="gaps" label="条款缺口" min-width="85"/>
         <el-table-column prop="shared_gaps" label="共用缺口" min-width="92"/>
         <el-table-column prop="unchecked" label="未判读" min-width="84"/>

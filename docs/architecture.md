@@ -1,6 +1,6 @@
 # CodeAgent Web 架构
 
-适用版本 `review-2`。见[问题复核契约与验收](issue-review.md)。这里描述新建页面的「自动规划」。历史三阶段运行时见 [Security Agent 归档](security-agent/README.md)，测试结果见[交接记录](project-status.md)。
+适用版本 `review-3`，详见[安全规范](review-policy.md)。见[问题复核契约与验收](issue-review.md)。这里描述新建页面的「自动规划」。历史三阶段运行时见 [Security Agent 归档](security-agent/README.md)，测试结果见[交接记录](project-status.md)。
 
 ## 请求如何走完一轮
 
@@ -37,9 +37,9 @@ flowchart LR
 | `reflection` 结果汇总 | 程序统计已入账的每条意见 | 区分证据判断和技术失败，不调用模型 |
 | `report` 报告 | 生成审阅摘要和规范覆盖统计 | 进入 `completed` 或 `partial`。授权用户可查看、追加审核记录并导出 JSON |
 
-**知识加载。** [gateway.rules](../backend/app/code_review/gateway.py) 从 [SKILL.md](../backend/sn0w1e_runtime/skills/secure-code-review/SKILL.md) 提取了 65 条唯一编号、11 个编号前缀，归入 10 个主题领域。计划使用条款族和 4 条基础约定。实际请求携带选中条款行，不会自动注入整份手册、示例和所有补充说明。条款数量不能代替实测质量。
+**知识加载。** [policy.load](../backend/app/code_review/policy.py) 合并 [SKILL.md](../backend/sn0w1e_runtime/skills/secure-code-review/SKILL.md) 的 65 条通用条款和 [10 条安全规范](../backend/app/code_review/policies/security.md)。模块计划包含 4 条基础约定、10 条强制规范和模型选中的条款族。按工作项语言补充的条款与计划去重，报告按同一集合计数。语言说明和条款参考按需加载，实际请求的资源摘要可在报告中核对。
 
-**证据。** `peer_evidence` 最多从同模块和首个相关模块各取一个其他合格文件，按路径排序，限开头 32 行及约 1,800 字节。复核只看到初审记录的主张、要求、依据、限制和已引用行，不发送初审判定标签、建议和人工决定。当前路径没有全仓调用图、完整 Git 历史分析或任意文件访问能力。
+**证据。** review-3 的 `peer_evidence` 最多选择两个明确关联的模块，每个模块仅在合资格文件唯一时提供辅助材料，限开头 32 行及约 1,800 字节。复核只看到初审记录的主张、要求、依据、限制和已引用行，不发送初审判定标签、建议和人工决定。当前路径没有全仓调用图、完整 Git 历史分析或任意文件访问能力。
 
 ## 运行时与故障处理
 

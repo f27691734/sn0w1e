@@ -44,7 +44,63 @@ def second_opinions(report):
             "batch_size": timing(a["metrics"].get("batch_size") for a in calls if a["kind"]=="request")}
 
 
-def evaluate(report):
+def policy_quality(report, labels=None):
+    """Count grounded check receipts separately from manual judgments; never print labels."""
+    units = report.get("work_items", [])
+    paths = {row["id"]: row["path"] for row in report.get("files", [])}
+    checks, delivery, human = Counter(), Counter(), Counter()
+    records = {}
+    for unit in units:
+        a = unit.get("assessment") or {}
+        if "checks" not in a:
+            continue
+        delivery[a["delivery"]] += 1
+        outcomes = {}
+        for group in a["checks"]:
+            for key in group["rules"]:
+                outcomes[key] = group["state"]
+        for observation in a["observations"]:
+            key = observation["rule"]
+            # A unit with multiple opinions for one rule counts once.
+            if outcomes.get(key) != "deviation":
+                outcomes[key] = observation["verdict"]
+        for key, outcome in outcomes.items():
+            if key.startswith("SC-ORG-"):
+                checks[outcome] += 1
+                records[(paths[unit["file_id"]], unit["start"], unit["end"], key)] = outcome
+    for row in report["findings"]:
+        if row["rule"].startswith("SC-ORG-") and row.get("history"):
+            human[row["history"][-1]["verdict"]] += 1
+    n = human["confirmed"] + human["false_positive"]
+    knowledge = report.get("knowledge") or {}
+    result = dict(security_version=knowledge.get("security") or knowledge.get("enterprise"),
+                  check_outcomes=checks, unit_delivery=delivery, human=human,
+                  fraction_confirmed_among_decided=human["confirmed"]/n if n else None)
+    if labels is None:
+        return result
+    if (not labels.get("archive_sha256") or labels["archive_sha256"] != report.get("archive_sha256")
+            or report["simulation"] or not result["security_version"]):
+        raise ValueError("Labels require the same archive and a non-simulated security review report")
+    allowed = {"na", "conforms", "missing", "deviation", "uncertain"}
+    table, seen = Counter(), set()
+    for row in labels["items"]:
+        key = (row["path"], row["start"], row["end"], row["rule"])
+        expected = row["state"]
+        if (key in seen or expected not in allowed or row["rule"] not in report["knowledge"]["mandatory"]
+                or row["path"] not in paths.values() or type(row["start"]) is not int
+                or type(row["end"]) is not int or not 1 <= row["start"] <= row["end"]):
+            raise ValueError("Duplicate or invalid label in evaluation set")
+        seen.add(key)
+        table[(expected, records.get(key, "unscored"))] += 1
+    scored = sum(n for (_, actual), n in table.items() if actual != "unscored")
+    matched = sum(n for (expected, actual), n in table.items() if expected == actual)
+    result["comparison"] = dict(total=len(seen), scored=scored, unscored=len(seen)-scored,
+                                agreement=matched/scored if scored else None,
+                                matrix={f"{e} / {a}": n for (e, a), n in table.items()})
+    return result
+
+
+def evaluate(report, labels=None):
     attempts=report.get("attempts",[])
     groups=defaultdict(list)
     cli=Counter()
@@ -88,7 +144,7 @@ def evaluate(report):
     passed=sum(calls[0]["status"] in ("valid","committed") for calls in groups.values())
     earliest=min((a["started"]+a["elapsed_ms"]/1000 for a in attempts if a["stage"]=="project_challenge"
                   and a["status"]=="committed" and a["elapsed_ms"] is not None),default=None)
-    return dict(issue_review=second_opinions(report),edition=report.get("edition","original"),status=report["status"],simulation=report["simulation"],
+    return dict(policy_quality=policy_quality(report, labels),issue_review=second_opinions(report),edition=report.get("edition","original"),status=report["status"],simulation=report["simulation"],
         wall_seconds=report["updated"]-report["created"],first_completed_challenge_s=round(earliest-report["created"],2) if earliest else None,
         cli_profiles=[{"version":k[0],"model":k[1],"requests":v} for k,v in cli.items()],
         attempts=len(attempts),logical_requests=len(groups),first_pass=passed/len(groups) if groups else None,
@@ -108,10 +164,14 @@ def evaluate(report):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("files",nargs="+",type=argparse.FileType("r",encoding="utf8"))
+    parser.add_argument("--labels",type=argparse.FileType("r",encoding="utf8"))
     args=parser.parse_args()
+    labels=json.load(args.labels) if args.labels else None
     reports=[json.load(f) for f in args.files]
-    rows=[evaluate(r) for r in reports]
+    rows=[evaluate(r, labels) for r in reports]
     same_input=len({(r.get("archive_sha256"),r.get("simulation"),(r.get("versions") or {}).get("skill")) for r in reports})==1
-    print(json.dumps({"same_archive_mode_skill":same_input,"runs":rows,
+    print(json.dumps({"same_archive_mode_skill":same_input,
+        "same_policy_resources":len({json.dumps((r.get("knowledge") or {}).get("resources"), sort_keys=True)
+                                     for r in reports})==1,"runs":rows,
         "note":"Do not infer quality from agreement, cache use or elapsed time. Check matching clients and inputs."},
         indent=2,ensure_ascii=False))

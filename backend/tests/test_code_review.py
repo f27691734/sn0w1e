@@ -312,6 +312,23 @@ def project_upload(client, *, simulate=False, authorize=True):
     return response
 
 
+def assessment_fixture(inputs, output):
+    """Serialize the same fixture to the contract actually requested."""
+    if "policy_version" not in inputs:
+        return output
+    observed = {item["rule"] for item in output["observations"]}
+    for row in output["observations"]:
+        row.update(primary=row["references"][0], category="standard")
+        if any(key.startswith("C") for key in row["references"]):
+            row["related_note"] = "测试中明确指定的存储模块，仅作材料背景"
+    rest = [key for key in output.pop("checked") if key not in observed]
+    primary = next(k for k, line in inputs["lines"].items() if line.strip())
+    output.update(delivery="unknown", delivery_basis="未提供构建清单",
+                  checks=[{"rules": rest, "state": "na", "references": [primary],
+                           "basis": "本合成片段不承担其余规范职责"}] if rest else [])
+    return output
+
+
 class ProjectModel:
     def __init__(self, break_file=False):
         self.calls = []
@@ -347,6 +364,7 @@ class ProjectModel:
                 })
             output = {"checked": list(inputs["controls"]), "observations": observations,
                       "limitation": "仅核对当前片段", "incomplete": False}
+            output = assessment_fixture(inputs, output)
         if name == "project_challenge":
             output = {"decisions": [
                 {"observation": o["observation"], "verdict": "supported", "confidence": 87,

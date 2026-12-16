@@ -145,3 +145,25 @@ class Concern(Challenge):
 
 class ProjectChallenge(Record):
     decisions: list[Concern] = Field(min_length=1, max_length=MAX_ISSUES)
+
+
+class PolicyCheck(Record):
+    rules: list[ControlId] = Field(min_length=1, max_length=40)
+    state: Literal["na", "conforms", "missing"]
+    basis: Short
+    references: Refs
+
+
+class PolicyObservation(ProjectObservation):
+    primary: str = Field(min_length=2, max_length=24)
+    category: Literal["candidate", "standard", "functional", "unknown"]
+
+
+class PolicyAssessment(Record):
+    """Only the server computes the checked list, from grounded groups and observations."""
+    delivery: Literal["build", "product", "test", "unknown"]
+    delivery_basis: Short
+    observations: list[PolicyObservation] = Field(max_length=6)
+    checks: list[PolicyCheck] = Field(max_length=40)
+    incomplete: bool
+    limitation: Short

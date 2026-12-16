@@ -38,6 +38,7 @@ def bundle(dest, compose, license_file):
         shutil.copyfile(ROOT / "scripts/storage-code-review.sh", staging / "storage.sh")
         shutil.copyfile(ROOT / "scripts/review-eval.py", staging / "review-eval.py")
         shutil.copyfile(ROOT / "docs/review-operations.md", staging / "operations.md")
+        shutil.copyfile(ROOT / "docs/review-policy.md", staging / "review-policy.md")
         shutil.copyfile(ROOT / "docs/issue-review.md", staging / "issue-review.md")
         (staging / "docker-compose.version.txt").write_text(
             "Docker Compose v2.24.7 for Linux x86_64\n"

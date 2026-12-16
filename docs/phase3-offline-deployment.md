@@ -6,7 +6,7 @@
 
 ## 1. 上传文件
 
-将以下文件传入 `/data_disk/w00918904`，放在项目目录外：
+将以下文件传入 `/data_disk/review`，放在项目目录外：
 
 - ai-security-audit-phase3-linux-amd64.tar.gz
 - ai-security-audit-phase3-linux-amd64.tar.gz.sha256
@@ -17,7 +17,7 @@
 以 root 执行：
 
 ```bash
-cd /data_disk/w00918904
+cd /data_disk/review
 sha256sum -c ai-security-audit-phase3-linux-amd64.tar.gz.sha256
 bash reset-sn0w1e-test.sh
 ```
@@ -28,8 +28,8 @@ bash reset-sn0w1e-test.sh
 
 ```bash
 tar -xzf ai-security-audit-phase3-linux-amd64.tar.gz \
-  -C /data_disk/w00918904/sn0w1e --strip-components=1
-cd /data_disk/w00918904/sn0w1e
+  -C /data_disk/review/sn0w1e --strip-components=1
+cd /data_disk/review/sn0w1e
 bash start.sh
 ./manage.sh ps
 ./manage.sh exec -T backend alembic current

@@ -32,7 +32,7 @@
 ```bash
 (
   set -eu
-  cd /data_disk/w00918904/sn0w1e
+  cd /data_disk/review/sn0w1e
   stage=$(mktemp -d "$PWD/update.XXXXXX")
   tar -xzf ai-security-audit-application.tar.gz -C "$stage"
   bash "$stage/application-update/install.sh" "$PWD"
@@ -116,11 +116,11 @@ recon_source_not_disclosed 表示模型引用了当前任务未完整读取的�
 下载本 Release 的 ai-security-audit-application.tar.gz 和同名 .sha256，放到项目根目录，以 root 执行：
 
 ```bash
-cd /data_disk/w00918904/sn0w1e
+cd /data_disk/review/sn0w1e
 sha256sum -c ai-security-audit-application.tar.gz.sha256
 mkdir -p json-fence-hotfix
 tar -xzf ai-security-audit-application.tar.gz -C json-fence-hotfix
-bash json-fence-hotfix/application-update/install.sh /data_disk/w00918904/sn0w1e
+bash json-fence-hotfix/application-update/install.sh /data_disk/review/sn0w1e
 ./manage.sh ps
 ```
 
@@ -135,7 +135,7 @@ bash json-fence-hotfix/application-update/install.sh /data_disk/w00918904/sn0w1e
 应用包用于**当前运行布局**的后续更新：替换整个 application 目录，备份旧目录，再重建 backend、agent-worker、scanner-worker、frontend。不会仅复制新文件导致旧模块残留；不会操作 PostgreSQL/Redis 数据或其他 Compose 项目。
 
 ```bash
-bash application-update/install.sh /data_disk/w00918904/sn0w1e
+bash application-update/install.sh /data_disk/review/sn0w1e
 ```
 
 安装器校验 SHA256、运行依赖、Git 可用性和当前 Worker 布局。发现旧 agent-v2/verification 覆盖文件或旧基础服务时，在停止任何容器前拒绝安装；旧 V1/V2 需要新完整包，不强行兼容。旧源码备份仅留在部署备份目录，不作为运行入口。

@@ -11,7 +11,8 @@ from zipfile import BadZipFile
 from sqlalchemy import func, insert, select, update
 
 from .archive import BLOCKED, EXT, MAX_FILE, ReviewError, inspect, metadata, verified_open
-from .gateway import rules, versions, provenance
+from .gateway import versions, provenance, source_material
+from . import policy, prompting
 from .prompting import LEGACY
 from .second_opinion import review_batch
 from .reporting import issue_totals, opinion_bucket
@@ -61,7 +62,7 @@ def stable_id(job, value):
     return str(uuid5(UUID(job), value))
 
 
-def inventory_rows(job, entries):
+def inventory_rows(job, entries, with_policy=False):
     # Single wrapping directory is common in ZIP exports. Only trim it for grouping;
     # evidence keeps the exact canonical archive-relative path.
     paths = {name: PurePosixPath(name) for name in entries}
@@ -79,6 +80,10 @@ def inventory_rows(job, entries):
         info["files"] += 1
         lower = path.name.lower()
         lang = EXT.get(path.suffix.lower())
+        if with_policy:
+            lang = lang or {".sh": "Shell", ".bash": "Shell", ".ksh": "Shell", ".zsh": "Shell",
+                            ".pl": "Perl", ".pm": "Perl", ".jsp": "JSP", ".jspx": "JSP",
+                            ".html": "HTML", ".htm": "HTML"}.get(path.suffix.lower())
         blocked = any(x.lower() in BLOCKED_DIRS for x in path.parts[:-1])
         sensitive = (lower.startswith(".") or
                      path.stem.lower() in SENSITIVE_TOKENS)
@@ -97,6 +102,10 @@ def inventory_rows(job, entries):
             info["languages"][lang] = info["languages"].get(lang, 0) + 1
         if status == "pending":
             info["eligible"] += 1
+            if with_policy:
+                hints = info.setdefault("directory_hints", {})
+                hint = policy.path_hint(name)
+                hints[hint] = hints.get(hint, 0) + 1
         files.append(dict(id=stable_id(job, "file:" + name), job_id=job,
                           module_id=module["id"], path=name, size=size, language=lang,
                           status=status, reason=reason))
@@ -181,14 +190,17 @@ def peer_evidence(db, job, source, module, storage):
     # modules. The model receives text and named references, never a file tool.
     related = module.plan.get("related_modules", [])
     peers = []
-    for module_id in [source.module_id, *related[:1]]:
-        candidate = db.scalar(select(ProjectFile).where(
+    strict = job.checkpoint.get("edition") == prompting.EDITION
+    # Do not treat the alphabetical first file as context. A named module with
+    # multiple possible documents is ambiguous. Never guess a relationship.
+    for module_id in (related[:2] if strict else [source.module_id, *related[:1]]):
+        candidates = db.scalars(select(ProjectFile).where(
             ProjectFile.job_id == job.id, ProjectFile.module_id == module_id,
             ProjectFile.id != source.id, ProjectFile.sha256.is_not(None),
             ProjectFile.status.in_(("ready", "reviewed", "needs_info"))
-        ).order_by(ProjectFile.path).limit(1))
-        if candidate:
-            peers.append(candidate)
+        ).order_by(ProjectFile.path).limit(2 if strict else 1)).all()
+        if len(candidates) == 1:
+            peers.append(candidates[0])
     context, evidence = [], {}
     for index, candidate in enumerate(peers, 1):
         try:
@@ -211,7 +223,7 @@ def peer_evidence(db, job, source, module, storage):
     return context, evidence, [p.id for p in peers]
 
 
-def finding_rows(job, unit, source, check, catalog):
+def finding_rows(job, unit, source, check, catalog, bundle=None):
     for index, observation in enumerate(check["observations"], 1):
         evidence = {ref: check["evidence"][ref] for ref in observation["references"]}
         yield {
@@ -219,6 +231,10 @@ def finding_rows(job, unit, source, check, catalog):
             "job_id": job.id, "unit_id": unit.id, "disposition": "uncertain",
             "result": {"title": observation["title"], "rule": observation["rule"],
                        "requirement": catalog[observation["rule"]][0],
+                       **({"policy_version": bundle.version, "language": source.language,
+                           "delivery": check["delivery"], "delivery_basis": check["delivery_basis"],
+                           "policy_hash": prompting.digest(catalog[observation["rule"]][1])}
+                          if bundle else {}),
                        "assessment": observation, "challenge": None, "evidence": evidence,
                        "partial_scope": check["scope_partial"],
                        "auxiliary_excerpts": check["auxiliary_excerpts"],
@@ -233,12 +249,16 @@ def brief(document):
             for key, value in document.items()}
 
 
-def assess_unit(db, job, storage, step, call, catalog):
+def unit_rules(plan, language):
+    return list(dict.fromkeys([*plan["rules"], *plan.get("language_rules", {}).get(language, [])]))
+
+
+def assess_unit(db, job, storage, step, call, catalog, bundle):
     row = db.execute(unit_select(job.id, "queued")).one_or_none()
     if row is None:
         return step.advance()
     unit, source, module = row
-    selected = module.plan["rules"]
+    selected = unit_rules(module.plan, source.language)
     values = {}
     findings = []
     locations = {}
@@ -263,13 +283,21 @@ def assess_unit(db, job, storage, step, call, catalog):
                     "path": source.path, "scope": [unit.start, unit.end], "lines": refs,
                     "controls": {key: catalog[key][1] for key in selected},
                 }
+                if bundle:
+                    payload.update(policy_version=bundle.version, guide=bundle.guide(source.language, selected),
+                                   architecture=step.state.get("architecture"), language=source.language,
+                                   directory_hint=policy.path_hint(source.path), total_lines=source.lines)
                 check = call("project_assess", payload, set(locations), unit.id)
                 check.update(peer_ids=peer_ids, scope_partial=unit.start > 1 or unit.end < source.lines,
                              auxiliary_excerpts=len(context), issue_count=len(check["observations"]),
                              evidence={ref: locations[ref] for o in check["observations"]
                                        for ref in o["references"]})
+                if bundle:
+                    check["resource_hashes"] = {k: prompting.digest(v) for k, v in payload["guide"].items()}
+                    for group in check["checks"]:
+                        check["evidence"].update({ref: locations[ref] for ref in group["references"]})
                 values["assessment"] = check
-                findings = list(finding_rows(job, unit, source, check, catalog))
+                findings = list(finding_rows(job, unit, source, check, catalog, bundle))
                 if findings:
                     values["status"] = "assessed"
                 elif check["incomplete"]:
@@ -304,18 +332,25 @@ def assess_unit(db, job, storage, step, call, catalog):
 def report_artifacts(db, job_id):
     coverage = file_counts(db, job_id)
     by_rule = {}
-    statement = (select(ProjectUnit, ProjectModule.plan)
+    statement = (select(ProjectUnit, ProjectModule.plan, ProjectFile.language)
                  .join(ProjectFile, ProjectUnit.file_id == ProjectFile.id)
                  .join(ProjectModule, ProjectFile.module_id == ProjectModule.id)
                  .where(ProjectUnit.job_id == job_id).execution_options(yield_per=100))
-    for unit, plan in db.execute(statement):
+    for unit, plan, language in db.execute(statement):
         checked = set((unit.assessment or {}).get("checked", []))
         missing = not unit.assessment or unit.assessment["incomplete"]
-        for rule in plan["rules"]:
+        states = {k: group["state"] for group in (unit.assessment or {}).get("checks", [])
+                  for k in group["rules"]}
+        for row in (unit.assessment or {}).get("observations", []):
+            states[row["rule"]] = "observed"
+        for rule in unit_rules(plan, language):
             stats = by_rule.setdefault(rule, {"planned": 0, "checked": 0, "gaps": 0})
             stats["planned"] += 1
             stats["checked"] += int(rule in checked)
-            stats["gaps"] += int(missing or rule not in checked)
+            if rule in states:
+                key = states[rule]
+                stats[key] = stats.get(key, 0) + 1
+            stats["gaps"] += int(missing or rule not in checked or states.get(rule) == "missing")
             for label, test in (("shared_gaps", missing),
                                 ("unchecked", rule not in checked)):
                 stats[label] = stats.get(label, 0) + int(test)
@@ -337,12 +372,14 @@ def report_artifacts(db, job_id):
 def run_project_unit(db, job, storage, gateway, state):
     stage = job.stage
     step = Step(state, stage)
-    current_versions = versions(project=True, edition=state.get("edition", LEGACY))
+    edition = state.get("edition", LEGACY)
+    raw, bundle = source_material(edition)
+    current_versions = versions(True, edition, (raw, bundle))
     if state.get("versions", current_versions) != current_versions:
         raise ReviewError("workflow_version_changed")
     state["versions"] = current_versions
     if "knowledge" not in state and not job.simulation:
-        state["knowledge"] = provenance()
+        state["knowledge"] = provenance(raw, bundle)
     documents = state["documents"]
 
     def call(name, data, refs=None, unit_id=None):
@@ -377,7 +414,12 @@ def run_project_unit(db, job, storage, gateway, state):
             with verified_open(storage, job.archive_key, job.archive_hash) as archive:
                 entries = inspect(archive, state.get("encoding", "cp437"))
                 summary = metadata(entries)
-                modules, files = inventory_rows(job.id, entries)
+                modules, files = inventory_rows(job.id, entries, bool(bundle))
+                if bundle:
+                    # No filenames or code here. Inventory hints are not a delivery manifest.
+                    summary["eligible_languages"] = dict(Counter(f["language"] for f in files if f["status"] == "pending"))
+                    summary["directory_hints"] = dict(Counter(policy.path_hint(f["path"]) for f in files if f["status"] == "pending"))
+                    summary["extensions"] = dict(Counter(f["language"] or "其他" for f in files))
             markers = sorted({m for module in modules for m in module["profile"]["manifests"]})
             counts = Counter(f["status"] for f in files)
             summary.update(module_count=len(modules), manifest_names=markers,
@@ -405,10 +447,11 @@ def run_project_unit(db, job, storage, gateway, state):
             ProjectModule.job_id == job.id, ProjectModule.plan.is_(None)
         ).order_by(ProjectModule.label, ProjectModule.id).limit(16)).all()
         if modules:
-            catalog = rules()
+            catalog = bundle.catalog if bundle else policy.parse_clauses(raw)
             if not BASELINE <= catalog.keys():
                 raise ReviewError("project_policy_missing")
-            families = sorted({key.split("-")[1] for key in catalog})
+            families = sorted({key.split("-")[1] for key in catalog if key not in policy.ORG})
+            mandatory = set(policy.ORG) | BASELINE if bundle else BASELINE
             fallback = {
                 "notes": [], "gaps": ["本批模块专项计划未通过校验，已改用全部基础条款"],
                 "modules": [{
@@ -419,15 +462,22 @@ def run_project_unit(db, job, storage, gateway, state):
             planned = document("plan", {
                 "profile": brief(documents["profile"]), "boundaries": brief(documents["boundaries"]),
                 "families": families,
+                **({"family_meanings": policy.FAMILY_LABELS,
+                    "mandatory": {k: catalog[k][0] for k in sorted(mandatory)}} if bundle else {}),
                 "modules": [dict(id=m.id, label=m.label, **m.profile) for m in modules],
             }, fallback)
+            languages = {m.id: m.profile["languages"] for m in modules}
             for module in planned["modules"]:
-                selected = [k for k in catalog if k in BASELINE or k.split("-")[1] in module["families"]]
+                selected = [k for k in catalog if k in mandatory or k.split("-")[1] in module["families"]]
                 if not selected:
                     raise ReviewError("project_policy_missing")
-                step.updates.append((ProjectModule, module["module_id"], {"plan": {
-                    **module, "rules": selected,
-                }}))
+                plan = {**module, "rules": selected}
+                if bundle:
+                    plan["language_rules"] = {
+                        lang: list(policy.LANGUAGE_CONTROLS[lang])
+                        for lang in languages[module["module_id"]] if lang in policy.LANGUAGE_CONTROLS
+                    }
+                step.updates.append((ProjectModule, module["module_id"], {"plan": plan}))
             prior = documents.setdefault("plan", {"planned_modules": 0, "notes": [], "gaps": []})
             prior["planned_modules"] += len(modules)
             for key in ("notes", "gaps"):
@@ -458,10 +508,10 @@ def run_project_unit(db, job, storage, gateway, state):
             step.updates.append((ProjectFile, source.id, info))
             return step
     elif stage == "assess":
-        assess_unit(db, job, storage, step, call, rules())
+        assess_unit(db, job, storage, step, call, bundle.catalog if bundle else policy.parse_clauses(raw), bundle)
         return step
     elif stage == "challenge":
-        review_batch(db, job, step, call, lambda source: source_lines(storage, job, source), review_error)
+        review_batch(db, job, step, call, lambda source: source_lines(storage, job, source), review_error, bundle)
         return step
     elif stage == "reflection":
         counts = issue_totals(db, job.id)
@@ -480,7 +530,8 @@ def run_project_unit(db, job, storage, gateway, state):
         documents["report"] = {"summary": "项目审阅报告与覆盖清单已生成",
                                "coverage": coverage,
                                "findings": findings}
-        documents["compliance"] = {"summary": "按本次工作项统计各条款的判读与缺口",
+        documents["compliance"] = {"summary": ("条款回执仅证明提交了判断与引用，语义由人工核对。"
+                                              if bundle else "按本次工作项统计各条款的判读与缺口"),
                                    "policies": policies}
         state.pop("recovering", None)
         has_gaps = "limitations" in documents or any(counts[k] for k in ("blocked", "needs_info", "ready", "pending"))
